@@ -1,0 +1,127 @@
+# PhimAI CI (handouts §15): lint/typecheck/unit -> secret/SAST/dependency/container scans ->
+# integration + e2e against the compose stack with mock providers. No deploy job exists: deployment
+# requires owner approval (P12/P13).
+#
+# Actions are pinned by commit SHA (tag noted in comment). TODO(P12): pin scanner and base images by digest.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          version: "0.13.9"
+      - run: uv sync --all-packages --frozen --python 3.12
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy packages/backend/src apps/api/src apps/worker/src migrations packages/backend/tests apps/api/tests apps/worker/tests tests/e2e conftest.py
+      - run: uv run pytest -m "not integration and not e2e"
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run web:lint
+      - run: npm run web:typecheck
+      - run: npm run web:test
+      - run: npm run web:build
+
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          version: "0.13.9"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: uv sync --all-packages --frozen --python 3.12
+      - run: npm ci
+      - name: Regenerate OpenAPI schema and web types; fail if stale
+        run: |
+          uv run python -m phimai_api.openapi > packages/contracts/openapi.json
+          npm run contracts:generate
+          git diff --exit-code -- packages/contracts
+
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          version: "0.13.9"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Secret scan (gitleaks)
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest git /repo --redact --exit-code 1
+      - name: SAST (semgrep)
+        run: docker run --rm -v "$PWD:/src" semgrep/semgrep semgrep scan --config p/default --error --metrics off /src
+      - run: uv sync --all-packages --frozen --python 3.12
+      - name: SAST (bandit)
+        run: uv run bandit -q -c pyproject.toml -r packages/backend/src apps/api/src apps/worker/src
+      - name: Python dependency audit (pip-audit)
+        run: |
+          uv export --frozen --all-packages --no-dev --no-hashes --no-emit-workspace -o requirements-audit.txt -q
+          uvx pip-audit --strict -r requirements-audit.txt
+      - run: npm ci
+      - name: Node dependency audit
+        run: npm audit --audit-level=high
+      - name: Filesystem and IaC scan (trivy)
+        run: docker run --rm -v "$PWD:/src" aquasec/trivy:latest fs --scanners vuln,misconfig,secret --severity HIGH,CRITICAL --exit-code 1 --skip-dirs node_modules --skip-dirs .venv /src
+
+  stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [python, web]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          version: "0.13.9"
+      - run: uv sync --all-packages --frozen --python 3.12
+      - name: Generate ephemeral local secrets
+        run: python3 scripts/init_env.py
+      - name: Boot stack with mock providers
+        run: make up
+      - run: make test-integration
+      - run: make test-e2e
+      - name: Container image scan (trivy)
+        run: |
+          for image in phimai-api:local phimai-worker:local phimai-web:local; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed "$image"
+          done
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose --project-directory . -f infra/compose.yaml --env-file .env logs --no-color --tail 200
+      - name: Tear down
+        if: always()
+        run: docker compose --project-directory . -f infra/compose.yaml --env-file .env down -v

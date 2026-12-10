@@ -1,0 +1,62 @@
+# uv workspace root (virtual: not itself an installable package).
+# Members: shared backend package + two composition roots (API, worker).
+
+[tool.uv.workspace]
+members = ["packages/backend", "apps/api", "apps/worker"]
+
+[tool.uv.sources]
+phimai-backend = { workspace = true }
+phimai-api = { workspace = true }
+phimai-worker = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "phimai-backend",
+    "phimai-api",
+    "phimai-worker",
+    "alembic>=1.14",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "httpx>=0.28",
+    "mypy>=1.14",
+    "ruff>=0.9",
+    "celery-types>=0.22",
+    "bandit>=1.8",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["packages/backend/src", "apps/api/src", "apps/worker/src", "migrations"]
+extend-exclude = ["node_modules", "apps/web", "packages/contracts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "N", "SIM", "RUF", "ASYNC", "PT", "BLE", "T20"]
+ignore = []
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101", "S105", "S106"]
+"tests/**" = ["S101", "S105", "S106"]
+"scripts/**" = ["T20"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+warn_unreachable = true
+mypy_path = ["packages/backend/src", "apps/api/src", "apps/worker/src"]
+explicit_package_bases = true
+
+[tool.pytest.ini_options]
+addopts = ["--import-mode=importlib", "--strict-markers", "-ra"]
+testpaths = ["packages/backend/tests", "apps/api/tests", "apps/worker/tests", "tests/e2e"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: requires the local compose stack (Postgres, Redis cache, Redis broker)",
+    "e2e: cross-service journey against the running stack (API, worker, web)",
+]
+filterwarnings = ["error::DeprecationWarning:phimai.*"]
+
+[tool.bandit]
+exclude_dirs = ["tests", ".venv", "node_modules"]

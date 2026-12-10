@@ -1,0 +1,22 @@
+{
+  "name": "@phimai/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TypeScript types generated from the PhimAI OpenAPI schema. No business logic.",
+  "types": "src/schema.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/schema.d.ts"
+    }
+  },
+  "files": [
+    "src",
+    "openapi.json"
+  ],
+  "scripts": {
+    "generate": "openapi-typescript openapi.json -o src/schema.d.ts"
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.13.0"
+  }
+}

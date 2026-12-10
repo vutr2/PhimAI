@@ -1,0 +1,18 @@
+# Build context hygiene: never send secrets, VCS data, caches or local builds to the daemon.
+.env
+.env.*
+!.env.example
+.git
+**/.venv
+**/node_modules
+**/.next
+**/__pycache__
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+infra/.data
+docs
+tests
+**/tests
+*.md
+!apps/**/README.md

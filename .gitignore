@@ -1,0 +1,42 @@
+# Secrets and local configuration — never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+secrets/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# Local data and scratch
+infra/.data/
+tmp/
+*.log
+.DS_Store
+
+# Private project brief and coding-agent instructions (kept locally, never published)
+/Agent.md
+/AGENTS.md
+/CLAUDE.md
+/handouts.md
+/skills.md

@@ -1,0 +1,13 @@
+{
+  "name": "phimai",
+  "private": true,
+  "workspaces": ["packages/contracts", "apps/web"],
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "contracts:generate": "npm run generate -w @phimai/contracts",
+    "web:lint": "npm run lint -w @phimai/web",
+    "web:typecheck": "npm run typecheck -w @phimai/web",
+    "web:test": "npm run test -w @phimai/web",
+    "web:build": "npm run build -w @phimai/web"
+  }
+}

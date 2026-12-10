@@ -1,0 +1,19 @@
+[project]
+name = "phimai-worker"
+version = "0.1.0"
+description = "PhimAI Celery composition root and task registration."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "phimai-backend",
+    "celery[redis]>=5.4",
+]
+
+[tool.uv.sources]
+phimai-backend = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/phimai_worker"]

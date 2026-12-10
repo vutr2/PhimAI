@@ -1,0 +1,66 @@
+"""Domain error hierarchy with stable machine codes.
+
+Each error carries a ``safe_message`` that may be shown to clients. Internal detail stays in the
+exception message for (redacted) server logs and never reaches HTTP responses.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import ClassVar
+
+
+class ErrorCode(StrEnum):
+    INTERNAL = "internal_error"
+    VALIDATION = "validation_error"
+    NOT_FOUND = "not_found"
+    METHOD_NOT_ALLOWED = "method_not_allowed"
+    UNAUTHENTICATED = "unauthenticated"
+    FORBIDDEN = "forbidden"
+    CONFLICT = "conflict"
+    RATE_LIMITED = "rate_limited"
+    DEPENDENCY_UNAVAILABLE = "dependency_unavailable"
+    CONFIGURATION = "configuration_error"
+    PROVIDER_NOT_ENABLED = "provider_not_enabled"
+
+
+class PhimAIError(Exception):
+    code: ClassVar[ErrorCode] = ErrorCode.INTERNAL
+    http_status: ClassVar[int] = 500
+    safe_message: ClassVar[str] = "Internal error."
+
+    def __init__(self, detail: str | None = None) -> None:
+        super().__init__(detail or self.safe_message)
+        self.detail = detail or self.safe_message
+
+
+class ConfigurationError(PhimAIError):
+    code = ErrorCode.CONFIGURATION
+    http_status = 500
+    safe_message = "Service misconfigured."
+
+
+class NotFoundError(PhimAIError):
+    code = ErrorCode.NOT_FOUND
+    http_status = 404
+    safe_message = "Resource not found."
+
+
+class ConflictError(PhimAIError):
+    code = ErrorCode.CONFLICT
+    http_status = 409
+    safe_message = "Request conflicts with current state."
+
+
+class DependencyUnavailableError(PhimAIError):
+    code = ErrorCode.DEPENDENCY_UNAVAILABLE
+    http_status = 503
+    safe_message = "A required dependency is unavailable."
+
+
+class ProviderNotEnabledError(PhimAIError):
+    """Raised when live providers are requested before approval and verified adapters exist."""
+
+    code = ErrorCode.PROVIDER_NOT_ENABLED
+    http_status = 503
+    safe_message = "Provider is not enabled."
