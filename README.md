@@ -19,7 +19,8 @@ Plan: [docs/implementation-plan.md](docs/implementation-plan.md). Decisions: [do
 
 ```bash
 make bootstrap        # create .env with generated local-only secrets, install locked deps
-make up               # build images, start Postgres+pgvector, 2x Redis, migrate, API, worker, web
+make up               # build images, start Postgres+pgvector, 2x Redis, ClamAV, migrate, API,
+                      # worker, outbox relay, web
 make ci               # lint + typecheck + unit tests (no services needed)
 make test-integration test-e2e   # against the running stack
 ```
@@ -35,7 +36,7 @@ and 56380 to avoid clashing with locally installed services. Every port binds to
 
 ```text
 apps/api/           FastAPI composition root (routes only; no business rules)
-apps/worker/        Celery composition root (task registration only)
+apps/worker/        Celery composition root (task registration) and the outbox relay process
 apps/web/           Next.js studio (Vietnamese UI)
 packages/backend/   phimai: domain modules, one owner per concern (handouts §3)
 packages/contracts/ OpenAPI schema + generated TypeScript types (make contracts)

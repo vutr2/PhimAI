@@ -10,7 +10,12 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from phimai.core.errors import NotFoundError
+from phimai.core.errors import (
+    NotFoundError,
+    OverloadedError,
+    RateLimitedError,
+    RetryableError,
+)
 from phimai.identity.service import IdentityService
 from phimai.identity.verifier import TestIdentityVerifier
 from phimai.persistence.projects import ProjectRow, UploadRow
@@ -220,3 +225,30 @@ def test_delete_is_accepted_without_body(client: TestClient) -> None:
     response = client.delete(P, headers=AUTH)
     assert response.status_code == 202
     assert response.content == b""
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "code"),
+    [
+        (
+            RateLimitedError("per-user active job limit reached", retry_after_seconds=30),
+            429,
+            "rate_limited",
+        ),
+        (
+            OverloadedError("global queue depth limit reached", retry_after_seconds=45),
+            503,
+            "overloaded",
+        ),
+    ],
+)
+def test_admission_refusals_carry_retry_after(
+    client: TestClient, fake: FakeProjects, error: RetryableError, status: int, code: str
+) -> None:
+    """P03 admission control: refused before anything is queued, with retry guidance."""
+    fake.fail = error
+    response = client.post(f"{P}/uploads/{UPLOAD_ID}/complete", headers=AUTH)
+    assert response.status_code == status
+    assert response.json()["error"]["code"] == code
+    assert response.headers["retry-after"] == str(error.retry_after_seconds)
+    assert "limit reached" not in response.text  # internal detail never leaks

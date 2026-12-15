@@ -19,6 +19,7 @@ class ErrorCode(StrEnum):
     FORBIDDEN = "forbidden"
     CONFLICT = "conflict"
     RATE_LIMITED = "rate_limited"
+    OVERLOADED = "overloaded"
     DEPENDENCY_UNAVAILABLE = "dependency_unavailable"
     CONFIGURATION = "configuration_error"
     PROVIDER_NOT_ENABLED = "provider_not_enabled"
@@ -87,3 +88,28 @@ class AuthenticationUnavailableError(DependencyUnavailableError):
     """
 
     safe_message = "Authentication is temporarily unavailable."
+
+
+class RetryableError(PhimAIError):
+    """Base for refusals the client should retry later; ``retry_after_seconds`` becomes the
+    ``Retry-After`` header (handouts §12: admission control with retry guidance)."""
+
+    def __init__(self, detail: str | None = None, *, retry_after_seconds: int = 30) -> None:
+        super().__init__(detail)
+        self.retry_after_seconds = max(1, int(retry_after_seconds))
+
+
+class RateLimitedError(RetryableError):
+    """This user already has too much queued or running work."""
+
+    code = ErrorCode.RATE_LIMITED
+    http_status = 429
+    safe_message = "Too many requests in progress. Please retry later."
+
+
+class OverloadedError(RetryableError):
+    """The whole service is at its admission limit; nothing was created or reserved."""
+
+    code = ErrorCode.OVERLOADED
+    http_status = 503
+    safe_message = "The service is busy. Please retry later."

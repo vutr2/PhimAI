@@ -13,7 +13,7 @@ from phimai.caching.client import CacheCheck, create_cache_client
 from phimai.core.config import Settings
 from phimai.core.contracts import DependencyCheck
 from phimai.execution.broker import BrokerCheck, create_broker_probe_client
-from phimai.execution.publisher import CeleryTaskPublisher
+from phimai.execution.jobs import AdmissionLimits, JobQueue
 from phimai.identity.factory import build_identity_service
 from phimai.identity.service import IdentityService
 from phimai.persistence.database import create_async_db_engine
@@ -32,15 +32,12 @@ class AppContainer:
     providers: ProviderSet | None = None
     identity: IdentityService | None = None
     projects: ProjectService | None = None
-    _publisher: CeleryTaskPublisher | None = field(default=None, repr=False)
     _engine: AsyncEngine | None = field(default=None, repr=False)
     _redis_clients: tuple[Redis, ...] = field(default=(), repr=False)
 
     async def aclose(self) -> None:
         if self.identity is not None:
             await self.identity.aclose()
-        if self._publisher is not None:
-            self._publisher.close()
         for client in self._redis_clients:
             await client.aclose()
         if self._engine is not None:
@@ -56,14 +53,20 @@ def build_container(settings: Settings) -> AppContainer:
     identity = build_identity_service(settings, PostgresUserDirectory(engine))
     # Without storage settings the project routes still work; upload/download answer 503.
     store = S3ObjectStore.from_settings(settings) if settings.storage_configured else None
-    publisher = CeleryTaskPublisher(settings)
+    # The API never publishes to the broker: background work goes through the outbox (P03).
+    jobs = JobQueue(
+        AdmissionLimits(
+            max_active_per_user=settings.queue_max_active_per_user,
+            max_queue_depth=settings.queue_max_depth,
+            retry_after_seconds=settings.queue_retry_after_seconds,
+        )
+    )
     return AppContainer(
         settings=settings,
         readiness_checks=(DatabaseCheck(engine), CacheCheck(cache), BrokerCheck(broker)),
         providers=providers,
         identity=identity,
-        projects=ProjectService(engine, store, publisher),
-        _publisher=publisher,
+        projects=ProjectService(engine, store, jobs),
         _engine=engine,
         _redis_clients=(cache, broker),
     )

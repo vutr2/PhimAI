@@ -14,6 +14,7 @@ owner confirmation, and any proposed deviation (which requires approval; see Age
 | [0007](0007-api-authentication-and-rls.md) | API authentication, database roles and RLS (P01, backend part) | Accepted for development; production prerequisites open |
 | [0008](0008-web-forwards-session-to-api.md) | Web server forwards the user's session to the API | Accepted for development |
 | [0009](0009-object-storage-upload-scanning-and-parsing.md) | Object storage (R2), upload scanning (ClamAV) and sandboxed parsing (P02) | Accepted for development; production prerequisites open |
+| [0010](0010-durable-jobs-outbox-relay.md) | Durable jobs, transactional outbox and relay (P03); Semgrep SQL policy | Accepted for development |
 
 Template: Context, Decision, Consequences, Open items. Number sequentially; never rewrite an
 accepted ADR's decision. Supersede it with a new ADR instead.

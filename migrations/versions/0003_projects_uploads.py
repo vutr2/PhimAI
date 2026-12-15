@@ -21,6 +21,10 @@ from collections.abc import Sequence
 
 from alembic import op
 
+# Static DDL: f-strings below interpolate only literals defined in this file (table and
+# function names, policy expressions), never runtime input. Semgrep's formatted-SQL audit
+# rules are therefore suppressed line by line (nosemgrep), not globally.
+
 revision: str = "0003"
 down_revision: str | None = "0002"
 branch_labels: str | Sequence[str] | None = None
@@ -187,7 +191,9 @@ def upgrade() -> None:
     op.execute("CREATE INDEX ix_uploads_project ON uploads (project_id, created_at)")
 
     for table in ("projects", "assets", "documents", "project_versions", "uploads"):
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query
         op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query
         op.execute(
             f"CREATE POLICY {table}_select_own ON {table} FOR SELECT TO phimai_app USING ({_OWN})"
         )
@@ -237,4 +243,5 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     for table in ("uploads", "project_versions", "documents", "assets", "projects"):
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query
         op.execute(f"DROP TABLE IF EXISTS {table}")

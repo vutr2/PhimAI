@@ -98,12 +98,13 @@ services:
       dockerfile: infra/docker/python.Dockerfile
       args: { PACKAGE: phimai-api }
     image: phimai-api:local
-    # Migrate as the schema owner, then (re)create the runtime login role from PHIMAI_DATABASE_URL.
+    # Migrate as the schema owner, then (re)create the runtime and relay login roles.
     command:
       ["sh", "-c", "alembic upgrade head && python -m phimai.persistence.provision_runtime_role"]
     environment:
       <<: *backend-env
       PHIMAI_MIGRATION_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?run make env}:${POSTGRES_PASSWORD:?run make env}@postgres:5432/${POSTGRES_DB:?run make env}
+      PHIMAI_RELAY_DATABASE_URL: postgresql+psycopg://phimai_relay:${PHIMAI_RELAY_DB_PASSWORD:?run make env}@postgres:5432/${POSTGRES_DB:?run make env}
     depends_on:
       postgres: { condition: service_healthy }
     restart: "no"
@@ -148,6 +149,27 @@ services:
       timeout: 15s
       retries: 5
       start_period: 20s
+    <<: *hardening
+
+  # Outbox relay (P03): publishes committed outbox rows to the broker and reconciles stuck work.
+  # Logs in as phimai_relay (member of phimai_system: relay functions only, no table access).
+  relay:
+    image: phimai-worker:local
+    command: ["python", "-m", "phimai_worker.relay"]
+    environment:
+      <<: *backend-env
+      PHIMAI_RELAY_DATABASE_URL: postgresql+psycopg://phimai_relay:${PHIMAI_RELAY_DB_PASSWORD:?run make env}@postgres:5432/${POSTGRES_DB:?run make env}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis-broker: { condition: service_healthy }
+      worker: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys,tempfile,time; p=os.path.join(tempfile.gettempdir(),'phimai-relay.heartbeat'); sys.exit(0 if time.time()-os.path.getmtime(p) < 30 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+    stop_grace_period: 15s
     <<: *hardening
 
   web:

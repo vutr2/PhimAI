@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any, cast
+
 import pytest
 from pydantic import SecretStr
 
@@ -105,10 +107,10 @@ def test_process_upload_rejects_bad_envelopes(raw: dict[str, object]) -> None:
 
 
 def test_processing_fails_closed_without_storage_or_scanner() -> None:
-    from phimai_worker.tasks.projects import _processor
+    from phimai_worker.tasks.projects import _upload_processor
 
     with pytest.raises(ConfigurationError):
-        _processor(SETTINGS)
+        _upload_processor(SETTINGS, cast(Any, None))  # refuses before touching the database
 
 
 def test_scan_retry_backoff_is_bounded() -> None:

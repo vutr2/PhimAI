@@ -70,17 +70,6 @@ class AssetRow:
     created_at: datetime
 
 
-_PROJECT_COLS = "id, title, status, current_version, created_at, updated_at"
-_UPLOAD_COLS = (
-    "id, owner_id, project_id, kind, file_type, filename, content_type, declared_size, "
-    "quarantine_key, status, reject_reason, asset_id, attempts, claimed_at, expires_at, created_at"
-)
-_ASSET_COLS = (
-    "id, project_id, kind, object_key, filename, content_type, size_bytes, sha256, width, "
-    "height, created_at"
-)
-
-
 def _project(row: Any) -> ProjectRow:
     return ProjectRow(**row._mapping)
 
@@ -100,8 +89,9 @@ async def insert_project(conn: AsyncConnection, owner_id: UUID, title: str) -> P
     row = (
         await conn.execute(
             text(
-                f"INSERT INTO projects (owner_id, title) VALUES (:owner, :title) "  # nosec B608
-                f"RETURNING {_PROJECT_COLS}"
+                "INSERT INTO projects (owner_id, title) VALUES (:owner, :title) "
+                "RETURNING "
+                "id, title, status, current_version, created_at, updated_at"
             ),
             {"owner": owner_id, "title": title},
         )
@@ -120,7 +110,9 @@ async def insert_project(conn: AsyncConnection, owner_id: UUID, title: str) -> P
 async def list_projects(conn: AsyncConnection, limit: int = 100) -> list[ProjectRow]:
     rows = await conn.execute(
         text(
-            f"SELECT {_PROJECT_COLS} FROM projects WHERE status = 'active' "  # nosec B608
+            "SELECT "
+            "id, title, status, current_version, created_at, updated_at"
+            " FROM projects WHERE status = 'active' "
             "ORDER BY created_at DESC LIMIT :limit"
         ),
         {"limit": limit},
@@ -136,15 +128,18 @@ async def get_project(
     ``lock`` takes FOR NO KEY UPDATE: a concurrent delete or promotion waits for this transaction,
     so nothing is added to a project after its tombstone commits.
     """
-    suffix = " FOR NO KEY UPDATE" if lock else ""
-    row = (
-        await conn.execute(
-            text(
-                f"SELECT {_PROJECT_COLS} FROM projects WHERE id = :id AND status = 'active'{suffix}"  # nosec B608
-            ),
-            {"id": project_id},
+    statement = (
+        text(
+            "SELECT id, title, status, current_version, created_at, updated_at "
+            "FROM projects WHERE id = :id AND status = 'active' FOR NO KEY UPDATE"
         )
-    ).one_or_none()
+        if lock
+        else text(
+            "SELECT id, title, status, current_version, created_at, updated_at "
+            "FROM projects WHERE id = :id AND status = 'active'"
+        )
+    )
+    row = (await conn.execute(statement, {"id": project_id})).one_or_none()
     return _project(row) if row is not None else None
 
 
@@ -236,10 +231,13 @@ async def insert_upload(
     row = (
         await conn.execute(
             text(
-                "INSERT INTO uploads (owner_id, project_id, kind, file_type, filename, "  # nosec B608
+                "INSERT INTO uploads (owner_id, project_id, kind, file_type, filename, "
                 "content_type, declared_size, quarantine_key, expires_at) VALUES (:owner, "
                 ":project, :kind, :file_type, :filename, :content_type, :size, :key, "
-                f"now() + make_interval(secs => :ttl)) RETURNING {_UPLOAD_COLS}"
+                "now() + make_interval(secs => :ttl)) RETURNING "
+                "id, owner_id, project_id, kind, file_type, filename, content_type, "
+                "declared_size, quarantine_key, status, reject_reason, asset_id, "
+                "attempts, claimed_at, expires_at, created_at"
             ),
             {
                 "owner": owner_id,
@@ -260,7 +258,13 @@ async def insert_upload(
 async def get_upload(conn: AsyncConnection, project_id: UUID, upload_id: UUID) -> UploadRow | None:
     row = (
         await conn.execute(
-            text(f"SELECT {_UPLOAD_COLS} FROM uploads WHERE id = :id AND project_id = :project"),  # nosec B608
+            text(
+                "SELECT "
+                "id, owner_id, project_id, kind, file_type, filename, content_type, "
+                "declared_size, quarantine_key, status, reject_reason, asset_id, "
+                "attempts, claimed_at, expires_at, created_at"
+                " FROM uploads WHERE id = :id AND project_id = :project"
+            ),
             {"id": upload_id, "project": project_id},
         )
     ).one_or_none()
@@ -285,11 +289,14 @@ async def set_upload_status(
     row = (
         await conn.execute(
             text(
-                "UPDATE uploads SET status = :status, reject_reason = :reason, "  # nosec B608
+                "UPDATE uploads SET status = :status, reject_reason = :reason, "
                 "asset_id = :asset, updated_at = now() "
                 "WHERE id = :id AND status = ANY(:from_statuses) "
                 "AND (CAST(:attempts AS integer) IS NULL OR attempts = CAST(:attempts AS integer)) "
-                f"RETURNING {_UPLOAD_COLS}"
+                "RETURNING "
+                "id, owner_id, project_id, kind, file_type, filename, content_type, "
+                "declared_size, quarantine_key, status, reject_reason, asset_id, "
+                "attempts, claimed_at, expires_at, created_at"
             ),
             {
                 "attempts": expected_attempts,
@@ -311,10 +318,13 @@ async def claim_upload(
     row = (
         await conn.execute(
             text(
-                "UPDATE uploads SET status = 'processing', attempts = attempts + 1, "  # nosec B608
+                "UPDATE uploads SET status = 'processing', attempts = attempts + 1, "
                 "claimed_at = now(), updated_at = now() WHERE id = :id AND (status = 'uploaded' "
                 "OR (status = 'processing' AND claimed_at < now() - make_interval(secs => :lease)))"
-                f" RETURNING {_UPLOAD_COLS}"
+                " RETURNING "
+                "id, owner_id, project_id, kind, file_type, filename, content_type, "
+                "declared_size, quarantine_key, status, reject_reason, asset_id, "
+                "attempts, claimed_at, expires_at, created_at"
             ),
             {"id": upload_id, "lease": lease_seconds},
         )
@@ -342,10 +352,12 @@ async def insert_asset(
     row = (
         await conn.execute(
             text(
-                "INSERT INTO assets (owner_id, project_id, kind, object_key, filename, "  # nosec B608
+                "INSERT INTO assets (owner_id, project_id, kind, object_key, filename, "
                 "content_type, size_bytes, sha256, width, height) VALUES (:owner, :project, "
                 ":kind, :key, :filename, :content_type, :size, :sha, :width, :height) "
-                f"RETURNING {_ASSET_COLS}"
+                "RETURNING "
+                "id, project_id, kind, object_key, filename, content_type, size_bytes, "
+                "sha256, width, height, created_at"
             ),
             {
                 "owner": owner_id,
@@ -397,7 +409,10 @@ async def insert_document(
 async def list_assets(conn: AsyncConnection, project_id: UUID) -> list[AssetRow]:
     rows = await conn.execute(
         text(
-            f"SELECT {_ASSET_COLS} FROM assets WHERE project_id = :id AND purged_at IS NULL "  # nosec B608
+            "SELECT "
+            "id, project_id, kind, object_key, filename, content_type, size_bytes, "
+            "sha256, width, height, created_at"
+            " FROM assets WHERE project_id = :id AND purged_at IS NULL "
             "ORDER BY created_at"
         ),
         {"id": project_id},
@@ -409,7 +424,10 @@ async def get_downloadable_asset(conn: AsyncConnection, asset_id: UUID) -> Asset
     row = (
         await conn.execute(
             text(
-                f"SELECT {', '.join('a.' + c.strip() for c in _ASSET_COLS.split(','))} "  # nosec B608
+                "SELECT "
+                "a.id, a.project_id, a.kind, a.object_key, a.filename, a.content_type, "
+                "a.size_bytes, a.sha256, a.width, a.height, a.created_at"
+                " "
                 "FROM assets a JOIN projects p ON p.id = a.project_id "
                 "WHERE a.id = :id AND a.purged_at IS NULL AND p.status = 'active'"
             ),
@@ -422,7 +440,10 @@ async def get_downloadable_asset(conn: AsyncConnection, asset_id: UUID) -> Asset
 async def assets_to_purge(conn: AsyncConnection, project_id: UUID) -> list[AssetRow]:
     rows = await conn.execute(
         text(
-            f"SELECT {', '.join('a.' + c.strip() for c in _ASSET_COLS.split(','))} "  # nosec B608
+            "SELECT "
+            "a.id, a.project_id, a.kind, a.object_key, a.filename, a.content_type, "
+            "a.size_bytes, a.sha256, a.width, a.height, a.created_at"
+            " "
             "FROM assets a JOIN projects p ON p.id = a.project_id "
             "WHERE a.project_id = :id AND p.status = 'deleted' AND a.purged_at IS NULL"
         ),

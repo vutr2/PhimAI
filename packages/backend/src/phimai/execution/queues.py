@@ -68,3 +68,12 @@ def queue_for_task(task_name: str) -> QueueName:
         return _NAMESPACE_ROUTES[namespace]
     except KeyError:
         raise ConfigurationError(f"no queue route for task {task_name!r}") from None
+
+
+LEASE_MARGIN_SECONDS = 60
+
+
+def lease_seconds_for(task_type: str) -> int:
+    """Operation lease: the queue's hard time limit plus a margin, so a live worker never loses
+    its lease to the reaper; a dead one is detected within that bound."""
+    return QUEUE_POLICIES[queue_for_task(task_type)].time_limit_seconds + LEASE_MARGIN_SECONDS

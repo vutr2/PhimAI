@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from phimai.core.contracts import ErrorBody, ErrorResponse
-from phimai.core.errors import ErrorCode, PhimAIError
+from phimai.core.errors import ErrorCode, PhimAIError, RetryableError
 
 logger = logging.getLogger("phimai_api.errors")
 
@@ -53,6 +53,8 @@ def install_error_handlers(app: FastAPI) -> None:
         response = error_response(request, exc.http_status, exc.code, exc.safe_message)
         if exc.http_status == 401:
             response.headers["WWW-Authenticate"] = "Bearer"
+        if isinstance(exc, RetryableError):
+            response.headers["Retry-After"] = str(exc.retry_after_seconds)
         return response
 
     @app.exception_handler(RequestValidationError)

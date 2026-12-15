@@ -26,6 +26,10 @@ from collections.abc import Sequence
 
 from alembic import op
 
+# Static DDL: f-strings below interpolate only literals defined in this file (table and
+# function names, policy expressions), never runtime input. Semgrep's formatted-SQL audit
+# rules are therefore suppressed line by line (nosemgrep), not globally.
+
 revision: str = "0002"
 down_revision: str | None = "0001"
 branch_labels: str | Sequence[str] | None = None
@@ -131,7 +135,9 @@ def upgrade() -> None:
         """
     )
     for fn in ("phimai_current_user_id()", "phimai_resolve_user(text, text)"):
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query
         op.execute(f"REVOKE ALL ON FUNCTION {fn} FROM PUBLIC")
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query
         op.execute(f"GRANT EXECUTE ON FUNCTION {fn} TO phimai_app")
 
     op.execute("ALTER TABLE users ENABLE ROW LEVEL SECURITY")

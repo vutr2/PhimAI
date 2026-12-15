@@ -97,21 +97,39 @@ class MemoryStore:
 
 
 @dataclass
-class RecordingPublisher:
-    sent: list[TaskEnvelope] = field(default_factory=list)
-
-    def publish(self, envelope: TaskEnvelope) -> None:
-        self.sent.append(envelope)
-
-
-@dataclass
 class Harness:
     service: ProjectService
     store: MemoryStore
-    publisher: RecordingPublisher
+    owner: AsyncEngine
+    run_id: str
     engine: AsyncEngine
     scanner: ClamdScanner
     settings: Settings
+
+    async def sent(self) -> list[TaskEnvelope]:
+        """Queue messages for this test's users, in outbox order (read as the schema owner).
+
+        The relay builds each message from its operation row; this mirrors that, without
+        publishing anything.
+        """
+        async with self.owner.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT o.task_type, o.id, o.subject_id, o.owner_id, o.project_id "
+                        "FROM outbox_events e JOIN operations o ON o.id = e.operation_id "
+                        "JOIN users u ON u.id = e.owner_id WHERE u.subject LIKE :prefix "
+                        "ORDER BY e.id"
+                    ),
+                    {"prefix": f"{self.run_id}%"},
+                )
+            ).all()
+        return [
+            TaskEnvelope(
+                task_type=r[0], operation_id=r[1], job_id=r[2], tenant_id=r[3], project_id=r[4]
+            )
+            for r in rows
+        ]
 
     def processor(
         self,
@@ -157,10 +175,16 @@ def scanner(settings: Settings) -> ClamdScanner:
 
 
 @pytest.fixture
-def harness(runtime: AsyncEngine, scanner: ClamdScanner, settings: Settings) -> Harness:
-    store, publisher = MemoryStore(), RecordingPublisher()
-    service = ProjectService(runtime, store, publisher)
-    return Harness(service, store, publisher, runtime, scanner, settings)
+def harness(
+    runtime: AsyncEngine,
+    owner: AsyncEngine,
+    run_id: str,
+    scanner: ClamdScanner,
+    settings: Settings,
+) -> Harness:
+    store = MemoryStore()
+    service = ProjectService(runtime, store)
+    return Harness(service, store, owner, run_id, runtime, scanner, settings)
 
 
 def in_new_loop(harness: Harness, work: Callable[[AsyncEngine], Awaitable[None]]) -> None:
@@ -189,7 +213,7 @@ async def test_other_user_sees_nothing(harness: Harness, two_users: tuple[UUID, 
     project = await svc.create_project(alice, "  Phim của Alice ")
     assert project.title == "Phim của Alice"
     upload = await harness.upload(alice, project.id, SCRIPT)
-    assert await harness.processor().process(harness.publisher.sent[-1]) is ProcessOutcome.READY
+    assert await harness.processor().process((await harness.sent())[-1]) is ProcessOutcome.READY
     asset_id = (await svc.get_project(alice, project.id)).assets[0].id
 
     assert await svc.list_projects(bob) == []
@@ -222,7 +246,7 @@ async def test_rls_blocks_direct_sql_across_users(
     alice, bob = two_users
     project = await harness.service.create_project(alice, "A")
     await harness.upload(alice, project.id, SCRIPT)
-    await harness.processor().process(harness.publisher.sent[-1])
+    await harness.processor().process((await harness.sent())[-1])
     async with user_scope(harness.engine, bob) as conn:
         for table in ("projects", "project_versions", "uploads", "assets", "documents"):
             count = (
@@ -278,7 +302,7 @@ async def test_script_upload_becomes_canonical_version(
     assert project.current_version == 1
     upload = await harness.upload(alice, project.id, SCRIPT)
     assert await _status(harness, alice, project.id, upload) == "uploaded"
-    envelope = harness.publisher.sent[-1]
+    envelope = (await harness.sent())[-1]
     assert envelope.task_type == PROCESS_UPLOAD_TASK
     assert (envelope.tenant_id, envelope.job_id, envelope.project_id) == (alice, upload, project.id)
 
@@ -322,7 +346,7 @@ async def test_reference_image_is_reencoded(harness: Harness, two_users: tuple[U
         filename="mai.jpg",
         content_type="image/jpeg",
     )
-    assert await harness.processor().process(harness.publisher.sent[-1]) is ProcessOutcome.READY
+    assert await harness.processor().process((await harness.sent())[-1]) is ProcessOutcome.READY
     detail = await harness.service.get_project(alice, project.id)
     (asset,) = detail.assets
     assert (asset.kind, asset.width, asset.height) == ("reference_image", 120, 80)
@@ -338,7 +362,7 @@ async def test_eicar_rejected_as_malware(harness: Harness, two_users: tuple[UUID
     alice, _ = two_users
     project = await harness.service.create_project(alice, "V")
     upload = await harness.upload(alice, project.id, EICAR)
-    outcome = await harness.processor().process(harness.publisher.sent[-1])
+    outcome = await harness.processor().process((await harness.sent())[-1])
     assert outcome is ProcessOutcome.REJECTED
     row = await harness.service.get_upload(alice, project.id, upload)
     assert (row.status, row.reject_reason, row.asset_id) == ("rejected", "malware", None)
@@ -362,7 +386,7 @@ async def test_disguised_pdf_rejected(harness: Harness, two_users: tuple[UUID, U
     alice, _ = two_users
     project = await harness.service.create_project(alice, "P")
     upload = await harness.upload(alice, project.id, b"%PDF-1.7\nnot text")
-    assert await harness.processor().process(harness.publisher.sent[-1]) is ProcessOutcome.REJECTED
+    assert await harness.processor().process((await harness.sent())[-1]) is ProcessOutcome.REJECTED
     row = await harness.service.get_upload(alice, project.id, upload)
     assert row.reject_reason == "type_mismatch"
 
@@ -384,7 +408,7 @@ async def test_size_and_type_mismatch_rejected_at_complete(
     harness.store.write(ticket.upload.quarantine_key, b"12345678901", content_type="text/plain")
     row = await svc.complete_upload(alice, project.id, ticket.upload.id)
     assert (row.status, row.reject_reason) == ("rejected", "size_mismatch")
-    assert harness.publisher.sent == []
+    assert await harness.sent() == []
 
     ticket = await svc.create_upload(
         alice,
@@ -480,10 +504,11 @@ async def test_duplicate_messages_process_once(
     project = await harness.service.create_project(alice, "D")
     upload = await harness.upload(alice, project.id, SCRIPT)
     await harness.service.complete_upload(alice, project.id, upload)  # client retry
-    assert len(harness.publisher.sent) == 2
-    first, second = harness.publisher.sent
+    sent = await harness.sent()
+    assert len(sent) == 1  # the retry reuses the active operation: no second job
+    # At-least-once delivery: the same message processed twice, concurrently.
     results = await asyncio.gather(
-        harness.processor().process(first), harness.processor().process(second)
+        harness.processor().process(sent[0]), harness.processor().process(sent[0])
     )
     assert sorted(results) == sorted([ProcessOutcome.READY, ProcessOutcome.SKIPPED])
     detail = await harness.service.get_project(alice, project.id)
@@ -491,7 +516,7 @@ async def test_duplicate_messages_process_once(
     assert detail.project.current_version == 2
     # A ready upload is not re-queued.
     await harness.service.complete_upload(alice, project.id, upload)
-    assert len(harness.publisher.sent) == 2
+    assert len(await harness.sent()) == 1
 
 
 async def test_envelope_for_other_project_is_ignored(
@@ -500,9 +525,9 @@ async def test_envelope_for_other_project_is_ignored(
     alice, bob = two_users
     project = await harness.service.create_project(alice, "E")
     upload = await harness.upload(alice, project.id, SCRIPT)
-    forged = harness.publisher.sent[-1].model_copy(update={"tenant_id": bob})
+    forged = (await harness.sent())[-1].model_copy(update={"tenant_id": bob})
     assert await harness.processor().process(forged) is ProcessOutcome.SKIPPED
-    wrong_project = harness.publisher.sent[-1].model_copy(update={"project_id": uuid4()})
+    wrong_project = (await harness.sent())[-1].model_copy(update={"project_id": uuid4()})
     assert await harness.processor().process(wrong_project) is ProcessOutcome.SKIPPED
     assert await _status(harness, alice, project.id, upload) in {"uploaded", "processing"}
 
@@ -522,7 +547,7 @@ async def test_stale_worker_is_fenced(harness: Harness, two_users: tuple[UUID, U
         in_new_loop(harness, reclaim)
         return run_parser(file_type, data)
 
-    outcome = await harness.processor(parser=slow_parser).process(harness.publisher.sent[-1])
+    outcome = await harness.processor(parser=slow_parser).process((await harness.sent())[-1])
     assert outcome is ProcessOutcome.SKIPPED
     detail = await harness.service.get_project(alice, project.id)
     assert detail.assets == []
@@ -550,11 +575,11 @@ async def test_scanner_down_returns_upload_for_retry(
     upload = await harness.upload(alice, project.id, SCRIPT)
     dead = ClamdScanner("127.0.0.1", 1, 1)
     with pytest.raises(ScanRetryNeededError):
-        await harness.processor(scanner=dead).process(harness.publisher.sent[-1])
+        await harness.processor(scanner=dead).process((await harness.sent())[-1])
     assert await _status(harness, alice, project.id, upload) == "uploaded"
     assert harness.store.keys("assets") == set()
     # The retry with a working scanner succeeds.
-    assert await harness.processor().process(harness.publisher.sent[-1]) is ProcessOutcome.READY
+    assert await harness.processor().process((await harness.sent())[-1]) is ProcessOutcome.READY
 
 
 # ---- deletion --------------------------------------------------------------------------------
@@ -567,24 +592,22 @@ async def test_delete_blocks_access_and_in_flight_promotion(
     svc = harness.service
     project = await svc.create_project(alice, "H")
     first = await harness.upload(alice, project.id, SCRIPT)
-    await harness.processor().process(harness.publisher.sent[-1])
+    await harness.processor().process((await harness.sent())[-1])
     asset_id = (await svc.get_project(alice, project.id)).assets[0].id
     second = await harness.upload(alice, project.id, SCRIPT)
 
     def delete_during_parse(file_type: FileType, data: bytes) -> ParseOutput:
         in_new_loop(
             harness,
-            lambda engine: ProjectService(engine, harness.store, harness.publisher).delete_project(
-                alice, project.id
-            ),
+            lambda engine: ProjectService(engine, harness.store).delete_project(alice, project.id),
         )
         return run_parser(file_type, data)
 
     outcome = await harness.processor(parser=delete_during_parse).process(
-        harness.publisher.sent[-1]
+        (await harness.sent())[-1]
     )
     assert outcome in {ProcessOutcome.CANCELLED, ProcessOutcome.SKIPPED}
-    purge = harness.publisher.sent[-1]
+    purge = (await harness.sent())[-1]
     assert purge.task_type == PURGE_PROJECT_TASK
 
     for attempt in (
@@ -636,7 +659,7 @@ async def test_purge_ignores_active_and_foreign_projects(
     alice, bob = two_users
     project = await harness.service.create_project(alice, "I")
     await harness.upload(alice, project.id, SCRIPT)
-    await harness.processor().process(harness.publisher.sent[-1])
+    await harness.processor().process((await harness.sent())[-1])
     processor = harness.processor()
     assert await processor.purge_project(alice, project.id) == 0  # still active
     await harness.service.delete_project(alice, project.id)

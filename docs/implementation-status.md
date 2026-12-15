@@ -6,10 +6,142 @@
 | P10a Studio UI on mock data | **PASS** (local, pending owner visual review) | 2026-12-09 | Below; ADR 0005 |
 | P01 Identity + RLS | **PARTIAL**: web sign-in, API auth + RLS, and web→API session connected; vector/cache/SSE/URL isolation waits for those subsystems (P02+) | 2026-12-11 | Below; ADR 0006, 0007, 0008 |
 | P02 Projects + secure upload | **PARTIAL**: everything implemented and tested locally with real PostgreSQL and ClamAV; the R2 adapter is untested against R2 until the owner configures the dev bucket | 2026-12-11 | Below; ADR 0009 |
-| P10b, P03–P09, P11–P13 | Not started | — | Order changed by owner on 2026-12-09: UI first (ADR 0005) |
+| P03 Durable jobs + outbox | **PASS** (local) | 2026-12-15 | Below; ADR 0010 |
+| P10b, P04–P09, P11–P13 | Not started | — | Order changed by owner on 2026-12-09: UI first (ADR 0005) |
 
 The owner deployed the mock web demo (P10a) to Vercel on their own account (2026-12-11, `PHIMAI_ENV=test`, sample data). No backend is deployed; the API runs only in the local compose stack. No paid API or payment provider has been used. All providers
 are deterministic mocks.
+
+---
+
+## P03: durable jobs, transactional outbox and worker routing (ADR 0010)
+
+**Acceptance (handouts §17):**
+
+| Criterion | Status | Evidence |
+|---|---|---|
+| Duplicate delivery safe | **Met** | The same message processed twice at once runs the handler once; late duplicates and forged tenants are skipped; concurrent relays publish each event once (stress test: 5 rounds × 3 relays) |
+| Crash recovery | **Met** | Worker dies mid-task → lease expires → reaper re-queues it → the next worker succeeds; the dead worker's late finish is fenced. A relay that crashes after claiming is recovered by the claim lease. A lost broker message is redispatched. Relay down or broker down: work waits in PostgreSQL and completes after restart (e2e) |
+| No inline long HTTP | **Met** | The API only writes an operation and an outbox row in the request transaction; it no longer publishes to the broker. With the broker stopped, `DELETE /v1/projects/{id}` still returns 202 and the purge completes after the broker returns (e2e) |
+
+### Implemented files
+
+**Backend (`packages/backend/src/phimai/`):**
+
+- `execution/states.py`: operation states and the legal-transition table (handouts §13).
+- `execution/jobs.py`:
+  - `JobQueue.enqueue`: in the caller's transaction, dedupe, admission 429/503.
+  - `OperationRunner`: claim, fence, finish, durable retry with backoff, dead-letter.
+  - `RetryLater`, `PermanentFailure`, `NeedsReview`, `cancel_operation`.
+- `execution/relay.py`: `OutboxRelay` (fair batches, publish, fenced acknowledgement, retry,
+  dead-letter, reconcile).
+- `execution/queues.py`: `lease_seconds_for` (queue time limit + 60 s).
+- `persistence/operations.py`: SQL for operations, outbox and job events, plus wrappers for the
+  system functions.
+- `persistence/database.py`: `DbConnection` alias, `create_system_db_engine`.
+- `persistence/provision_runtime_role.py`: also provisions the relay login (member of
+  `phimai_system` only; membership in exactly one group).
+- `projects/service.py`:
+  - Uploads and purges are enqueued in the same transaction as their state change.
+  - The new `ProjectPurger` needs no scanner, and storage only when files remain.
+- `core/config.py`: `relay_database_url` (must differ from runtime and owner), admission and
+  relay settings.
+- `core/errors.py`: `RateLimitedError` (429) and `OverloadedError` (503) with
+  `retry_after_seconds`.
+
+**API, worker, migration and infra:**
+
+- `apps/api`: `JobQueue` wired with admission limits; the broker publisher removed; `Retry-After`
+  header on retryable refusals.
+- `apps/worker/tasks/projects.py`: tasks run through `OperationRunner`. Scanner outages are
+  durable `RetryLater`, not Celery retries.
+- `apps/worker/relay.py`: the relay process (SIGTERM-safe, heartbeat file for the health check).
+- `migrations/versions/0004_durable_jobs.py`: the three tables, RLS, the `phimai_system` role and
+  the system functions.
+- `infra/compose.yaml`: `relay` service; migrate provisions the relay login.
+- `.env.example`: relay settings. The owner's `.env` gained the 2 keys with a generated password;
+  a backup was kept outside the repo.
+- `scripts/with_relay_paused.sh`: `make test-integration` pauses the compose relay.
+
+**Tests:**
+
+- `tests/unit/test_execution_jobs.py` (13 tests).
+- `tests/integration/test_durable_jobs.py` (22 tests).
+- `tests/e2e/test_durable_pipeline.py` (3 tests).
+- P02 tests moved from a recording publisher to the real outbox.
+
+### Commands executed and actual results (2026-12-15, macOS arm64, Docker Desktop)
+
+| Command | Result |
+|---|---|
+| `make ci` | ruff clean; mypy clean (106 files); Python unit **274 passed, 1 skipped** (Linux-only RLIMIT_AS; covered by e2e in the worker container); web **100 passed** |
+| `make up` | 8 services healthy, including `relay`; migrate applied 0004 and provisioned `phimai_runtime` and `phimai_relay` |
+| `make test-integration` | **65 passed, 5 skipped** (R2: dev bucket not configured). Repeated 3 times: same result |
+| `make test-e2e` | **15 passed** (3 new P03 pipeline tests) |
+| `make security` | bandit clean; pip-audit: no known vulnerabilities; npm audit: 0 |
+| Semgrep `p/default` (all tracked + new files) | **0 findings** (the P01 commit had 23; see below) |
+
+**Failure found and fixed during verification (not hidden):**
+
+- The full integration run failed once in
+  `test_concurrent_relays_publish_each_event_exactly_once`. Run alone, it passed 6 of 6 times.
+- Cause: the outbox claim's lease condition was not re-checked at the row-locking query, so two
+  relays could claim the same event under READ COMMITTED.
+- A new stress test reproduced it 3 of 3 times. After the fix it passed 8 of 8 times, and the
+  full suite passed 3 times in a row. Details are in ADR 0010.
+- Migration 0004 was edited before any commit or deployment; locally it was downgraded and
+  re-applied.
+
+**CI Semgrep failure on the P01 commit (reported by the owner):**
+
+- There were 23 blocking `formatted-sql-query`, `sqlalchemy-execute-raw-query` and
+  `avoid-sqlalchemy-text` findings. All were reviewed: each interpolated only code constants, or
+  used psycopg's safe composition. None was an injection.
+- Fix:
+  - `persistence/` SQL is now fully literal, so no suppression was needed.
+  - Migrations and role provisioning carry line-level `# nosemgrep: <rule>` with the reason stated
+    at the top of each file.
+- Semgrep now reports 0 findings locally. CI has not run yet: nothing is pushed.
+
+### Security invariants verified by tests
+
+- The runtime role cannot read the outbox, cannot update it, and cannot call any relay function.
+  It can read only an aggregate queue depth.
+- The relay role cannot read `projects`, `documents`, `users`, `operations`, `outbox_events` or
+  `job_events`, or call the runtime's queue-depth function.
+- Bob cannot see, claim or cancel Alice's operation, or read its job events. He cannot attach an
+  outbox row to it: refused by FK, or by RLS with a forged owner. A message with a forged tenant is
+  skipped.
+- Queue messages are built in SQL from operation rows (IDs only). An unroutable or invalid message
+  is dead-lettered at once, never retried.
+- Admission refuses before anything is written: 429 per user and 503 global, with `Retry-After`;
+  internal detail is not in the response. Cleanup is never refused.
+
+### Migration and rollback impact
+
+- Downgrading 0004 drops `operations`, `outbox_events` and `job_events` with their rows (local data
+  loss by design) and the system functions. The `phimai_system` role and the relay login stay;
+  roles are cluster-wide.
+- Upgrading 0004 on a database with P02 data is additive; no existing row changes.
+
+### Performance
+
+Not measured; no latency or throughput claims.
+
+The relay polls every 0.5 s when idle, and reconciles every 15 s (configurable). Leases are the
+queue time limit plus 60 s, so a dead worker's job restarts within about 7 minutes on the
+`memory_ingestion` queue.
+
+### Not verified, remaining risks
+
+- **GitHub Actions** has not run P03 or the Semgrep fix; nothing has been pushed or committed.
+- **Hosted database:** `phimai_system` and the relay login must be created by the owner
+  (ADR 0003 checklist). Not tested on Supabase, including the pooler.
+- **No `Idempotency-Key`** on mutating routes yet (handouts §16).
+- **No HTTP API for operations or SSE** (P10b).
+- **No alerting** on dead letters or queue age (P12).
+- **Shared database:** integration tests touch the local dev database's pending outbox rows; they
+  are recovered by redispatch. A separate test database is a follow-up.
 
 ---
 
@@ -184,7 +316,7 @@ PDF and DOCX parse times for large real scripts were not measured.
   - Fill `PHIMAI_STORAGE_*` in `.env`, then run `make test-integration`.
 - **Network isolation for the parser** is not enforced by the OS (ADR 0009, open item 1).
 - **R2 lifecycle rule** for `quarantine/` (owner).
-- **No outbox (P03).** A lost publish waits for the client to call `complete` again.
+- ~~**No outbox (P03).**~~ Resolved by P03: uploads and purges are queued through the transactional outbox (ADR 0010).
 - **No Idempotency-Key** on `POST /v1/projects` or the upload request.
 - **Text limit vs file limit.** A 10 MiB `.txt` of Vietnamese (about 8 M characters) exceeds the
   3 M-character cap and is rejected as `too_long`. DOCX and PDF up to 10 MiB normally fit.

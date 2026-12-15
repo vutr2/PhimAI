@@ -75,6 +75,8 @@ class Settings(BaseSettings):
     database_url: SecretStr
     # Schema owner, used only by Alembic and local role provisioning. Optional for app processes.
     migration_database_url: SecretStr | None = None
+    # Outbox relay login (member of phimai_system only; migration 0004). Relay process only.
+    relay_database_url: SecretStr | None = None
     redis_cache_url: SecretStr
     redis_broker_url: SecretStr
     provider_mode: ProviderMode = ProviderMode.MOCK
@@ -96,6 +98,14 @@ class Settings(BaseSettings):
     auth_mode: AuthMode = AuthMode.DESCOPE
     # Not a secret. Empty means "not configured": protected routes then fail closed (503).
     descope_project_id: str | None = None
+    # Admission control and relay tuning (P03). Proposed defaults, not measured values.
+    queue_max_active_per_user: int = Field(default=20, ge=1, le=1000)
+    queue_max_depth: int = Field(default=2000, ge=1, le=1_000_000)
+    queue_retry_after_seconds: int = Field(default=30, ge=1, le=3600)
+    relay_batch_size: int = Field(default=50, ge=1, le=500)
+    relay_poll_interval_seconds: float = Field(default=0.5, gt=0, le=10)
+    relay_reconcile_interval_seconds: float = Field(default=15.0, gt=0, le=600)
+    relay_stale_dispatch_seconds: int = Field(default=600, ge=30, le=86_400)
 
     @field_validator(
         "descope_project_id",
@@ -157,7 +167,7 @@ class Settings(BaseSettings):
             raise ValueError("storage bucket must be 3-63 lowercase letters, digits or hyphens")
         return value
 
-    @field_validator("database_url", "migration_database_url")
+    @field_validator("database_url", "migration_database_url", "relay_database_url")
     @classmethod
     def _validate_database_url(cls, value: SecretStr | None) -> SecretStr | None:
         if value is None:
@@ -199,6 +209,13 @@ class Settings(BaseSettings):
             owner_user = urlsplit(self.migration_database_url.get_secret_value()).username
             if runtime_user == owner_user:
                 raise ValueError("runtime and migration database roles must differ")
+        if self.relay_database_url is not None:
+            relay_user = urlsplit(self.relay_database_url.get_secret_value()).username
+            others = {urlsplit(self.database_url.get_secret_value()).username}
+            if self.migration_database_url is not None:
+                others.add(urlsplit(self.migration_database_url.get_secret_value()).username)
+            if relay_user in others:
+                raise ValueError("the relay database role must differ from runtime and migration")
 
         if self.env is Environment.PRODUCTION:
             if self.provider_mode is ProviderMode.MOCK:

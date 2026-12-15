@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from phimai.core.errors import (
     ConflictError,
@@ -28,9 +28,9 @@ from phimai.core.errors import (
     PhimAIError,
 )
 from phimai.execution.contracts import TaskEnvelope
-from phimai.execution.publisher import TaskPublisher
+from phimai.execution.jobs import JobQueue
 from phimai.persistence import projects as repo
-from phimai.persistence.database import DatabaseEngine
+from phimai.persistence.database import DatabaseEngine, DbConnection
 from phimai.persistence.projects import AssetRow, ProjectRow, UploadRow, VersionRow
 from phimai.persistence.rls import user_scope
 from phimai.security.clamav import ClamdScanner, ScannerUnavailableError
@@ -58,6 +58,9 @@ logger = logging.getLogger("phimai.projects")
 
 PROCESS_UPLOAD_TASK = "phimai.memory.process_upload"
 PURGE_PROJECT_TASK = "phimai.maintenance.purge_project"
+# Attempts per operation (P03). Upload processing retries while the scanner is unavailable.
+PROCESS_UPLOAD_MAX_ATTEMPTS = 7
+PURGE_PROJECT_MAX_ATTEMPTS = 5
 CLAIM_LEASE_SECONDS = 600
 MAX_STORED_BYTES = 16 * 1024 * 1024
 
@@ -92,21 +95,16 @@ class ProjectService:
         self,
         engine: DatabaseEngine,
         store: ObjectStore | None,
-        publisher: TaskPublisher | None,
+        jobs: JobQueue | None = None,
     ) -> None:
         self._engine = engine
         self._store = store
-        self._publisher = publisher
+        self._jobs = jobs or JobQueue()
 
     def _require_store(self) -> ObjectStore:
         if self._store is None:
             raise StorageNotConfiguredError("object storage not configured")
         return self._store
-
-    async def _publish(self, envelope: TaskEnvelope) -> None:
-        if self._publisher is None:
-            raise DependencyUnavailableError("task publisher not configured")
-        await asyncio.to_thread(self._publisher.publish, envelope)
 
     # ---- projects --------------------------------------------------------------------------
 
@@ -134,16 +132,16 @@ class ProjectService:
             if not await repo.tombstone_project(conn, project_id):
                 raise NotFoundError("project not visible")
             await repo.audit(conn, user_id, "project.deleted", {"project_id": str(project_id)})
-        # Files are removed by the worker; the tombstone already blocks every access and write.
-        if self._publisher is not None:
-            await self._publish(
-                TaskEnvelope(
-                    task_type=PURGE_PROJECT_TASK,
-                    operation_id=uuid4(),
-                    job_id=project_id,
-                    tenant_id=user_id,
-                    project_id=project_id,
-                )
+            # Files are removed by the worker; the tombstone already blocks every access and
+            # write. Queued in the same transaction (outbox), and never refused by admission.
+            await self._jobs.enqueue(
+                conn,
+                owner_id=user_id,
+                task_type=PURGE_PROJECT_TASK,
+                subject_id=project_id,
+                project_id=project_id,
+                max_attempts=PURGE_PROJECT_MAX_ATTEMPTS,
+                admission=False,
             )
 
     # ---- uploads ---------------------------------------------------------------------------
@@ -227,22 +225,31 @@ class ProjectService:
                     updated = await repo.set_upload_status(
                         conn, upload_id, status="uploaded", from_statuses=("pending",)
                     )
+                    if updated is not None:  # status change and its job commit together
+                        await self._enqueue_processing(conn, user_id, project_id, upload_id)
             if reason is not None:
                 await asyncio.to_thread(_delete_quietly, store, upload.quarantine_key)
-            upload = updated or await self.get_upload(user_id, project_id, upload_id)
+            if updated is not None:
+                return updated
+            upload = await self.get_upload(user_id, project_id, upload_id)
         if upload.status == "uploaded" or _lease_expired(upload):
-            # Also re-publishes after a lost message or a dead worker: the worker's claim in
-            # PostgreSQL makes repeats harmless.
-            await self._publish(
-                TaskEnvelope(
-                    task_type=PROCESS_UPLOAD_TASK,
-                    operation_id=uuid4(),
-                    job_id=upload.id,
-                    tenant_id=user_id,
-                    project_id=project_id,
-                )
-            )
+            # A repeated "complete" reuses the active operation; it creates a new one only when
+            # the previous one ended (for example dead-lettered), which lets the client retry.
+            async with user_scope(self._engine, user_id) as conn:
+                await self._enqueue_processing(conn, user_id, project_id, upload_id)
         return upload
+
+    async def _enqueue_processing(
+        self, conn: DbConnection, user_id: UUID, project_id: UUID, upload_id: UUID
+    ) -> None:
+        await self._jobs.enqueue(
+            conn,
+            owner_id=user_id,
+            task_type=PROCESS_UPLOAD_TASK,
+            subject_id=upload_id,
+            project_id=project_id,
+            max_attempts=PROCESS_UPLOAD_MAX_ATTEMPTS,
+        )
 
     async def download(self, user_id: UUID, asset_id: UUID) -> SignedRequest:
         store = self._require_store()
@@ -455,16 +462,32 @@ class UploadProcessor:
         return outcome
 
     async def purge_project(self, user_id: UUID, project_id: UUID) -> int:
-        """Remove a deleted project's stored files and canonical text. Idempotent."""
+        return await ProjectPurger(self._engine, self._store).purge_project(user_id, project_id)
+
+
+class ProjectPurger:
+    """Removes a deleted project's stored files and canonical text. Idempotent.
+
+    Needs no scanner, and object storage only when files remain to be deleted.
+    """
+
+    def __init__(self, engine: DatabaseEngine, store: ObjectStore | None) -> None:
+        self._engine = engine
+        self._store = store
+
+    async def purge_project(self, user_id: UUID, project_id: UUID) -> int:
         async with user_scope(self._engine, user_id) as conn:
             if not await repo.deleted_project_exists(conn, project_id):
                 return 0
             assets = await repo.assets_to_purge(conn, project_id)
             leftovers = await repo.quarantine_keys(conn, project_id)
-        for asset in assets:
-            await asyncio.to_thread(self._store.delete, asset.object_key)
-        for key in leftovers:  # unprocessed or cancelled uploads; deleting a missing key is a no-op
-            await asyncio.to_thread(self._store.delete, key)
+        if assets or leftovers:
+            if self._store is None:
+                raise StorageNotConfiguredError("object storage needed to purge files")
+            for asset in assets:
+                await asyncio.to_thread(self._store.delete, asset.object_key)
+            for key in leftovers:  # unprocessed or cancelled uploads; missing keys are no-ops
+                await asyncio.to_thread(self._store.delete, key)
         async with user_scope(self._engine, user_id) as conn:
             for asset in assets:
                 await repo.mark_asset_purged(conn, asset.id)

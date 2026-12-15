@@ -62,7 +62,8 @@ test-unit: ## Unit tests (no external services)
 	npm run web:test
 
 test-integration: ## Integration tests against the compose stack's Postgres and Redis
-	uv run pytest -m integration
+	@# The compose relay would publish the tests' outbox rows to the real worker: pause it.
+	@./scripts/with_relay_paused.sh uv run pytest -m integration
 
 test-e2e: ## Cross-service smoke tests against the running stack
 	uv run pytest -m e2e
