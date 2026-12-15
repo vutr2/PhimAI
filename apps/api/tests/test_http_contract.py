@@ -33,7 +33,7 @@ def test_request_id_generated_and_safe_inbound_echoed(healthy_client: TestClient
 
 
 def test_structured_404_and_405(healthy_client: TestClient) -> None:
-    not_found = healthy_client.get("/v1/projects/123", headers={"X-Request-ID": "req-00000001"})
+    not_found = healthy_client.get("/v1/does-not-exist", headers={"X-Request-ID": "req-00000001"})
     assert not_found.status_code == 404
     assert not_found.json() == {
         "error": {

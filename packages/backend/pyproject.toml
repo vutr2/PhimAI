@@ -9,6 +9,13 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.0.36",
     "psycopg[binary]>=3.2",
     "redis>=5.2",
+    "descope==2.20.0",
+    "boto3==1.44.23",
+    "pypdf==7.3.1",
+    "pillow==13.0.0",
+    "defusedxml==0.7.1",
+    # execution.publisher sends tasks from the API (the worker app also depends on it).
+    "celery[redis]>=5.4",
 ]
 
 [build-system]

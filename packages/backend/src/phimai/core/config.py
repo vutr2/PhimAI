@@ -6,6 +6,7 @@ exports ``.env`` (see Makefile); containers receive variables from Compose.
 
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 from functools import lru_cache
 from typing import Annotated, Any
@@ -31,6 +32,14 @@ class ProviderMode(StrEnum):
     LIVE = "live"
 
 
+class AuthMode(StrEnum):
+    """``descope``: verify Descope session JWTs. ``test``: deterministic test identity (local/test
+    environments only; refused anywhere else)."""
+
+    DESCOPE = "descope"
+    TEST = "test"
+
+
 class LogLevel(StrEnum):
     DEBUG = "DEBUG"
     INFO = "INFO"
@@ -41,6 +50,8 @@ class LogLevel(StrEnum):
 _DB_SCHEMES = frozenset({"postgresql+psycopg"})
 _REDIS_SCHEMES = frozenset({"redis", "rediss"})
 _SECURE_DB_SSLMODES = frozenset({"require", "verify-ca", "verify-full"})
+_DESCOPE_PROJECT_ID = re.compile(r"^[A-Za-z0-9]{8,64}$")
+_BUCKET = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
 
 
 def _endpoint(url: str) -> tuple[str, int | None]:
@@ -60,7 +71,10 @@ class Settings(BaseSettings):
     )
 
     env: Environment
+    # Runtime role: non-owner, NOBYPASSRLS (P01). The app never connects as the schema owner.
     database_url: SecretStr
+    # Schema owner, used only by Alembic and local role provisioning. Optional for app processes.
+    migration_database_url: SecretStr | None = None
     redis_cache_url: SecretStr
     redis_broker_url: SecretStr
     provider_mode: ProviderMode = ProviderMode.MOCK
@@ -68,6 +82,42 @@ class Settings(BaseSettings):
     log_level: LogLevel = LogLevel.INFO
     db_pool_size: int = Field(default=5, ge=1, le=50)
     dependency_check_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
+    # Private S3-compatible object storage (Cloudflare R2; ADR 0009). All four unset = not
+    # configured: upload and download endpoints then fail closed (503).
+    storage_endpoint_url: str | None = None
+    storage_bucket: str | None = None
+    storage_access_key_id: SecretStr | None = None
+    storage_secret_access_key: SecretStr | None = None
+    storage_region: str = "auto"
+    # ClamAV daemon (clamd). Unset = uploads are never promoted (fail closed).
+    clamav_host: str | None = None
+    clamav_port: int = Field(default=3310, ge=1, le=65535)
+    clamav_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
+    auth_mode: AuthMode = AuthMode.DESCOPE
+    # Not a secret. Empty means "not configured": protected routes then fail closed (503).
+    descope_project_id: str | None = None
+
+    @field_validator(
+        "descope_project_id",
+        "storage_endpoint_url",
+        "storage_bucket",
+        "storage_access_key_id",
+        "storage_secret_access_key",
+        "clamav_host",
+        mode="before",
+    )
+    @classmethod
+    def _empty_string_is_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("descope_project_id")
+    @classmethod
+    def _validate_project_id(cls, value: str | None) -> str | None:
+        if value is not None and not _DESCOPE_PROJECT_ID.fullmatch(value):
+            raise ValueError("Descope project ID must be 8-64 letters or digits")
+        return value
 
     @field_validator("cors_allowed_origins", mode="before")
     @classmethod
@@ -87,9 +137,31 @@ class Settings(BaseSettings):
                 raise ValueError("CORS origins must be scheme://host[:port] without a path")
         return value
 
-    @field_validator("database_url")
+    @field_validator("storage_endpoint_url")
     @classmethod
-    def _validate_database_url(cls, value: SecretStr) -> SecretStr:
+    def _validate_storage_endpoint(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parts = urlsplit(value)
+        has_path = parts.path not in {"", "/"}
+        if parts.scheme not in {"http", "https"} or not parts.hostname or has_path:
+            raise ValueError("storage endpoint must be scheme://host[:port] without a path")
+        if parts.username or parts.password or parts.query:
+            raise ValueError("storage endpoint must not embed credentials or a query")
+        return value.rstrip("/")
+
+    @field_validator("storage_bucket")
+    @classmethod
+    def _validate_bucket(cls, value: str | None) -> str | None:
+        if value is not None and not _BUCKET.fullmatch(value):
+            raise ValueError("storage bucket must be 3-63 lowercase letters, digits or hyphens")
+        return value
+
+    @field_validator("database_url", "migration_database_url")
+    @classmethod
+    def _validate_database_url(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
         if urlsplit(value.get_secret_value()).scheme not in _DB_SCHEMES:
             raise ValueError("database URL must use the postgresql+psycopg driver")
         return value
@@ -109,6 +181,25 @@ class Settings(BaseSettings):
             # Eviction policy is per Redis instance: cache uses allkeys-lfu, broker noeviction.
             raise ValueError("Redis cache and broker must be separate instances (host:port)")
 
+        if self.auth_mode is AuthMode.TEST and self.env not in {
+            Environment.LOCAL,
+            Environment.TEST,
+        }:
+            raise ValueError("test identity is only allowed in local/test environments")
+        storage = (
+            self.storage_endpoint_url,
+            self.storage_bucket,
+            self.storage_access_key_id,
+            self.storage_secret_access_key,
+        )
+        if any(v is not None for v in storage) and not all(v is not None for v in storage):
+            raise ValueError("storage needs endpoint, bucket, access key ID and secret together")
+        if self.migration_database_url is not None:
+            runtime_user = urlsplit(self.database_url.get_secret_value()).username
+            owner_user = urlsplit(self.migration_database_url.get_secret_value()).username
+            if runtime_user == owner_user:
+                raise ValueError("runtime and migration database roles must differ")
+
         if self.env is Environment.PRODUCTION:
             if self.provider_mode is ProviderMode.MOCK:
                 raise ValueError("mock providers are forbidden in production")
@@ -116,6 +207,14 @@ class Settings(BaseSettings):
                 not origin.startswith("https://") for origin in self.cors_allowed_origins
             ):
                 raise ValueError("production CORS origins must be explicit https origins")
+            if self.descope_project_id is None:
+                raise ValueError("production requires a Descope project ID")
+            if not self.storage_configured:
+                raise ValueError("production requires private object storage")
+            if not (self.storage_endpoint_url or "").startswith("https://"):
+                raise ValueError("production storage endpoint must use https")
+            if self.clamav_host is None:
+                raise ValueError("production requires a ClamAV scanner")
             if self.log_level is LogLevel.DEBUG:
                 raise ValueError("DEBUG logging is forbidden in production")
             for url in (cache, broker):
@@ -129,6 +228,10 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.env is Environment.PRODUCTION
+
+    @property
+    def storage_configured(self) -> bool:
+        return self.storage_endpoint_url is not None and self.storage_bucket is not None
 
     @property
     def api_docs_enabled(self) -> bool:

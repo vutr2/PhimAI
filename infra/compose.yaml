@@ -9,9 +9,19 @@ x-backend-env: &backend-env
   PHIMAI_PROVIDER_MODE: mock
   PHIMAI_LOG_LEVEL: INFO
   PHIMAI_CORS_ALLOWED_ORIGINS: http://localhost:3000
-  PHIMAI_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?run make env}:${POSTGRES_PASSWORD:?run make env}@postgres:5432/${POSTGRES_DB:?run make env}
+  # Runtime role (non-owner, NOBYPASSRLS). The owner URL is given to the migrate service only.
+  PHIMAI_DATABASE_URL: postgresql+psycopg://phimai_runtime:${PHIMAI_RUNTIME_DB_PASSWORD:?run make env}@postgres:5432/${POSTGRES_DB:?run make env}
+  PHIMAI_AUTH_MODE: ${PHIMAI_AUTH_MODE:-test}
+  PHIMAI_DESCOPE_PROJECT_ID: ${PHIMAI_DESCOPE_PROJECT_ID:-}
   PHIMAI_REDIS_CACHE_URL: redis://:${REDIS_CACHE_PASSWORD:?run make env}@redis-cache:6379/0
   PHIMAI_REDIS_BROKER_URL: redis://:${REDIS_BROKER_PASSWORD:?run make env}@redis-broker:6379/0
+  # Private R2 bucket (ADR 0009). All empty = storage off: upload/download routes answer 503.
+  PHIMAI_STORAGE_ENDPOINT_URL: ${PHIMAI_STORAGE_ENDPOINT_URL:-}
+  PHIMAI_STORAGE_BUCKET: ${PHIMAI_STORAGE_BUCKET:-}
+  PHIMAI_STORAGE_ACCESS_KEY_ID: ${PHIMAI_STORAGE_ACCESS_KEY_ID:-}
+  PHIMAI_STORAGE_SECRET_ACCESS_KEY: ${PHIMAI_STORAGE_SECRET_ACCESS_KEY:-}
+  PHIMAI_CLAMAV_HOST: clamav
+  PHIMAI_CLAMAV_PORT: "3310"
 
 x-hardening: &hardening
   read_only: true
@@ -69,14 +79,31 @@ services:
       timeout: 3s
       retries: 20
 
+  # Malware scanner for uploads. freshclam downloads public signatures from the ClamAV mirrors at
+  # start (no user data leaves the machine); the first start takes a few minutes.
+  clamav:
+    image: clamav/clamav:1.5.5-debian13-slim
+    ports: ["127.0.0.1:${PHIMAI_HOST_PORT_CLAMAV:-53310}:3310"]
+    volumes: ["clamavdb:/var/lib/clamav"]
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+
   migrate:
     build:
       context: .
       dockerfile: infra/docker/python.Dockerfile
       args: { PACKAGE: phimai-api }
     image: phimai-api:local
-    command: ["alembic", "upgrade", "head"]
-    environment: *backend-env
+    # Migrate as the schema owner, then (re)create the runtime login role from PHIMAI_DATABASE_URL.
+    command:
+      ["sh", "-c", "alembic upgrade head && python -m phimai.persistence.provision_runtime_role"]
+    environment:
+      <<: *backend-env
+      PHIMAI_MIGRATION_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?run make env}:${POSTGRES_PASSWORD:?run make env}@postgres:5432/${POSTGRES_DB:?run make env}
     depends_on:
       postgres: { condition: service_healthy }
     restart: "no"
@@ -114,6 +141,7 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis-broker: { condition: service_healthy }
+      clamav: { condition: service_healthy }
     healthcheck:
       test: ["CMD-SHELL", "celery -A phimai_worker.main:celery_app inspect ping -d worker@$$HOSTNAME --timeout 5 | grep -q pong"]
       interval: 30s
@@ -145,3 +173,4 @@ services:
 volumes:
   pgdata:
   brokerdata:
+  clamavdb:

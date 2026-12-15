@@ -8,7 +8,7 @@ import { studioStyles as s } from "@/components/studio";
 import { Mono, StatusBadge, uiStyles as ui } from "@/components/ui";
 import { projectStatusMeta } from "@/lib/studio/labels";
 import { isValidId } from "@/lib/studio/routes";
-import { getStudioDataSource } from "@/lib/studio/source";
+import { getAuthorizedDataSource } from "@/lib/studio/authorized";
 
 export default async function ProjectLayout({
   children,
@@ -18,7 +18,7 @@ export default async function ProjectLayout({
   params: Promise<{ projectId: string }>;
 }) {
   const { projectId } = await params;
-  const source = getStudioDataSource();
+  const source = await getAuthorizedDataSource();
   if (!source || !isValidId(projectId)) notFound();
   const project = await source.getProject(projectId);
   if (!project) notFound();

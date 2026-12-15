@@ -1,17 +1,29 @@
 import type { Metadata } from "next";
 
+import { AccountName, LogoutButton, ProfileWidget } from "@/components/client/auth";
 import { ConsentForm } from "@/components/client/consent-form";
 import { Icon } from "@/components/icons";
 import { studioStyles as s } from "@/components/studio";
 import { Banner, Chip, PageHeader, Panel } from "@/components/ui";
-import { getStudioDataSource } from "@/lib/studio/source";
+import type { AccountResult } from "@/lib/api";
+import { getAccount } from "@/lib/auth/account";
+import { currentAuthConfig } from "@/lib/auth/config";
+import { requireViewer } from "@/lib/auth/session";
+import { formatDateTime } from "@/lib/studio/format";
+import { getAuthorizedDataSource } from "@/lib/studio/authorized";
 
 export const metadata: Metadata = { title: "Cài đặt" };
 
 export default async function SettingsPage() {
-  const source = getStudioDataSource();
+  const signedIn = await requireViewer();
+  const auth = currentAuthConfig();
+  const source = await getAuthorizedDataSource();
   if (!source) return null;
-  const [viewer, consent] = await Promise.all([source.getViewer(), source.getConsent()]);
+  const [viewer, consent, account] = await Promise.all([
+    source.getViewer(),
+    source.getConsent(),
+    getAccount(),
+  ]);
   return (
     <>
       <PageHeader overline="Tài khoản" title="Cài đặt" />
@@ -19,23 +31,49 @@ export default async function SettingsPage() {
         <Panel title="Tài khoản">
           <dl className={s.facts}>
             <dt>Tên hiển thị</dt>
-            <dd>{viewer.displayName}</dd>
+            <dd>{signedIn.mode === "descope" ? <AccountName /> : viewer.displayName}</dd>
             <dt>Đăng nhập</dt>
             <dd>
-              {viewer.isTestIdentity ? (
+              {signedIn.mode === "descope" ? (
+                "Email, mật khẩu hoặc mạng xã hội"
+              ) : (
                 <Chip tone="warning" icon="info">
                   Tài khoản thử (chế độ mô phỏng)
                 </Chip>
-              ) : (
-                "Descope"
               )}
             </dd>
+            <dt>Máy chủ</dt>
+            <dd>
+              <ServerChip account={account} />
+            </dd>
+            {account.kind === "ok" && (
+              <>
+                <dt>Mã tài khoản</dt>
+                <dd>
+                  <code data-testid="account-id">{account.account.user_id}</code>
+                </dd>
+                <dt>Tạo lúc</dt>
+                <dd>{formatDateTime(account.account.created_at)}</dd>
+              </>
+            )}
             <dt>Giao diện</dt>
             <dd>Tối (giao diện sáng sẽ có sau)</dd>
             <dt>Ngôn ngữ</dt>
             <dd>Tiếng Việt</dd>
           </dl>
         </Panel>
+        {signedIn.mode === "descope" && auth.mode === "descope" ? (
+          <Panel
+            title="Hồ sơ đăng nhập"
+            description="Đổi tên, email, mật khẩu hoặc thêm passkey. Thông tin này do dịch vụ đăng nhập lưu giữ."
+          >
+            <ProfileWidget widgetId={auth.profileWidgetId} />
+          </Panel>
+        ) : (
+          <Banner tone="neutral" title="Hồ sơ đăng nhập">
+            Chế độ phát triển dùng tài khoản thử, nên không có hồ sơ đăng nhập để chỉnh sửa.
+          </Banner>
+        )}
         <Panel
           title="Quyền riêng tư & đồng ý"
           description="Bạn có thể thay đổi bất cứ lúc nào. Thay đổi áp dụng cho các lần tạo sau."
@@ -58,10 +96,39 @@ export default async function SettingsPage() {
             </li>
           </ul>
         </Panel>
-        <Banner tone="neutral" title="Đăng xuất">
-          Đăng nhập thật (Descope) sẽ có ở giai đoạn P01. Chế độ mô phỏng không có phiên đăng nhập.
-        </Banner>
+        {signedIn.mode === "descope" ? (
+          <Panel title="Đăng xuất" description="Kết thúc phiên đăng nhập trên thiết bị này.">
+            <LogoutButton />
+          </Panel>
+        ) : (
+          <Banner tone="neutral" title="Đăng xuất">
+            Chế độ phát triển dùng tài khoản thử, không có phiên đăng nhập để kết thúc.
+          </Banner>
+        )}
       </div>
     </>
   );
+}
+
+function ServerChip({ account }: { account: AccountResult }) {
+  switch (account.kind) {
+    case "ok":
+      return (
+        <Chip tone="success" icon="check">
+          Đã kết nối
+        </Chip>
+      );
+    case "unconfigured":
+      return (
+        <Chip tone="neutral" icon="info">
+          Chưa kết nối (bản demo dữ liệu mẫu)
+        </Chip>
+      );
+    default:
+      return (
+        <Chip tone="warning" icon="wifiOff">
+          Không kết nối được
+        </Chip>
+      );
+  }
 }

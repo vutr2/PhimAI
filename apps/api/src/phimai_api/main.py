@@ -19,7 +19,7 @@ from phimai_api.middleware import (
     RequestContextMiddleware,
     SecurityHeadersMiddleware,
 )
-from phimai_api.routes import health, meta
+from phimai_api.routes import health, me, meta, projects
 
 ContainerFactory = Callable[[Settings], AppContainer]
 
@@ -73,5 +73,7 @@ def create_app(
     app.include_router(health.router)
     v1 = APIRouter(prefix="/v1")
     v1.include_router(meta.router)
+    v1.include_router(me.router)
+    v1.include_router(projects.router)
     app.include_router(v1)
     return app

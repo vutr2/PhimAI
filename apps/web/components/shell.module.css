@@ -111,6 +111,13 @@
   font-size: var(--text-small);
 }
 
+.userName {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .avatar {
   display: grid;
   place-items: center;

@@ -37,8 +37,9 @@ ps: ## Show stack status
 logs: ## Follow stack logs
 	$(COMPOSE) logs -f --tail=100
 
-migrate: ## Apply migrations to the local database (host-side)
+migrate: ## Apply migrations and provision the local runtime DB role (host-side)
 	uv run alembic upgrade head
+	uv run python -m phimai.persistence.provision_runtime_role
 
 downgrade: ## Roll back one migration on the local database (host-side)
 	uv run alembic downgrade -1

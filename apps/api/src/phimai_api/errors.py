@@ -47,7 +47,13 @@ def install_error_handlers(app: FastAPI) -> None:
     async def _domain(request: Request, exc: PhimAIError) -> JSONResponse:
         if exc.http_status >= 500:
             logger.error("domain error", extra={"fields": {"code": exc.code, "detail": exc.detail}})
-        return error_response(request, exc.http_status, exc.code, exc.safe_message)
+        elif exc.http_status in {401, 403}:
+            # Reason stays server-side (never the token); the client sees only the stable code.
+            logger.info("access denied", extra={"fields": {"code": exc.code, "detail": exc.detail}})
+        response = error_response(request, exc.http_status, exc.code, exc.safe_message)
+        if exc.http_status == 401:
+            response.headers["WWW-Authenticate"] = "Bearer"
+        return response
 
     @app.exception_handler(RequestValidationError)
     async def _validation(request: Request, exc: RequestValidationError) -> JSONResponse:

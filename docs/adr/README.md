@@ -7,9 +7,13 @@ owner confirmation, and any proposed deviation (which requires approval; see Age
 |---|---|---|
 | [0001](0001-module-boundaries.md) | Module boundaries and dependency rules | Accepted |
 | [0002](0002-toolchain-and-local-stack.md) | Toolchain, dependency pinning and local stack | Accepted |
-| [0003](0003-hosting-and-region.md) | Hosting and data region | Proposed: awaiting owner |
+| [0003](0003-hosting-and-region.md) | Hosting and data region | Database accepted (Supabase, Singapore, 2026-12-11); compute and the rest proposed |
 | [0004](0004-configuration-and-mock-providers.md) | Fail-closed configuration and mock-first providers | Accepted |
 | [0005](0005-ui-first-studio-on-mock-data.md) | UI-first Studio on a fail-closed mock data source (P10a) | Accepted (owner-directed) |
+| [0006](0006-descope-web-authentication.md) | Descope sign-in for the web app (P01, web part) | Accepted for development; production prerequisites open |
+| [0007](0007-api-authentication-and-rls.md) | API authentication, database roles and RLS (P01, backend part) | Accepted for development; production prerequisites open |
+| [0008](0008-web-forwards-session-to-api.md) | Web server forwards the user's session to the API | Accepted for development |
+| [0009](0009-object-storage-upload-scanning-and-parsing.md) | Object storage (R2), upload scanning (ClamAV) and sandboxed parsing (P02) | Accepted for development; production prerequisites open |
 
 Template: Context, Decision, Consequences, Open items. Number sequentially; never rewrite an
 accepted ADR's decision. Supersede it with a new ADR instead.

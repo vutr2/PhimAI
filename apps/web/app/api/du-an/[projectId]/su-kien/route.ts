@@ -5,6 +5,8 @@
 // browser keeps talking to its own origin (CSP connect-src 'self', no token in the URL).
 // Bounded lifetime: the stream closes after MAX_LIFETIME_MS and EventSource reconnects, which
 // re-runs authorization on every reconnect (handouts §4).
+import { getAccount } from "@/lib/auth/account";
+import { getViewer } from "@/lib/auth/session";
 import { isValidId } from "@/lib/studio/routes";
 import { getStudioDataSource } from "@/lib/studio/source";
 
@@ -20,6 +22,23 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ projectId: string }> },
 ) {
+  // Checked on every (re)connect, independent of proxy.ts.
+  if (!(await getViewer())) {
+    return Response.json(
+      { error: { code: "unauthenticated", message: "Authentication required." } },
+      { status: 401, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+  // The API is the authority: a session it refuses gets no stream (checked on every reconnect).
+  const account = await getAccount();
+  if (account.kind === "unauthenticated" || account.kind === "forbidden") {
+    const status = account.kind === "forbidden" ? 403 : 401;
+    const code = account.kind === "forbidden" ? "forbidden" : "unauthenticated";
+    return Response.json(
+      { error: { code, message: status === 403 ? "Forbidden." : "Authentication required." } },
+      { status, headers: { "Cache-Control": "no-store" } },
+    );
+  }
   const { projectId } = await params;
   const kind = new URL(request.url).searchParams.get("loai") as Kind | null;
   const source = getStudioDataSource();

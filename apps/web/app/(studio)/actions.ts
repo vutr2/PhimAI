@@ -9,7 +9,8 @@ import { redirect } from "next/navigation";
 import { actionErrorMessage } from "@/lib/studio/labels";
 import { IDEA_MAX, IDEA_MIN, NOTE_MAX, TITLE_MAX, UPLOAD_EXTENSIONS } from "@/lib/studio/limits";
 import { projectPath, isValidId } from "@/lib/studio/routes";
-import { getStudioDataSource, type NewProjectInput } from "@/lib/studio/source";
+import { getAuthorizedDataSource } from "@/lib/studio/authorized";
+import type { NewProjectInput } from "@/lib/studio/source";
 import type {
   ActionErrorCode,
   ActionResult,
@@ -36,8 +37,10 @@ function text(form: FormData, key: string): string {
   return typeof value === "string" ? value : "";
 }
 
-function source() {
-  const s = getStudioDataSource();
+// Every action re-checks identity (redirects to sign-in when the session is gone) before reading
+// or changing anything.
+async function source() {
+  const s = await getAuthorizedDataSource();
   if (!s) throw new Error("Studio data source is not configured");
   return s;
 }
@@ -89,7 +92,7 @@ export async function createProjectAction(_prev: FormState, form: FormData): Pro
     subtitles: form.get("subtitles") === "on",
     voice: form.get("voice") === "on",
   };
-  const result = await source().createProject(input);
+  const result = await (await source()).createProject(input);
   if (!result.ok) return fail(result.code);
   revalidatePath("/studio");
   redirect(projectPath(result.value.projectId, "tien-ky"));
@@ -100,7 +103,7 @@ export async function createProjectAction(_prev: FormState, form: FormData): Pro
 export async function startDraftAction(_prev: FormState, form: FormData): Promise<FormState> {
   const projectId = form.get("projectId");
   if (!isValidId(projectId)) return fail("invalid_input");
-  const result = await source().startDraft(projectId);
+  const result = await (await source()).startDraft(projectId);
   return afterMutation(result, () => redirect(projectPath(projectId, "tien-ky")));
 }
 
@@ -111,14 +114,14 @@ export async function requestRewriteAction(_prev: FormState, form: FormData): Pr
   if (note.length > NOTE_MAX) {
     return fail("invalid_input", { note: `Ghi chú tối đa ${NOTE_MAX} ký tự.` });
   }
-  const result = await source().requestRewrite(projectId, note);
+  const result = await (await source()).requestRewrite(projectId, note);
   return afterMutation(result, () => redirect(projectPath(projectId, "tien-ky")));
 }
 
 export async function refreshQuoteAction(_prev: FormState, form: FormData): Promise<FormState> {
   const projectId = form.get("projectId");
   if (!isValidId(projectId)) return fail("invalid_input");
-  const result = await source().refreshQuote(projectId);
+  const result = await (await source()).refreshQuote(projectId);
   if (!result.ok) return fail(result.code);
   revalidatePath(projectPath(projectId, "bao-gia"));
   return OK;
@@ -131,7 +134,7 @@ export async function approveQuoteAction(_prev: FormState, form: FormData): Prom
   if (!isValidId(projectId) || !isValidId(quoteId) || !Number.isInteger(planVersion)) {
     return fail("invalid_input");
   }
-  const result = await source().approveQuote(projectId, quoteId, planVersion);
+  const result = await (await source()).approveQuote(projectId, quoteId, planVersion);
   if (!result.ok) {
     revalidatePath(projectPath(projectId, "bao-gia"));
     return fail(result.code);
@@ -142,7 +145,7 @@ export async function approveQuoteAction(_prev: FormState, form: FormData): Prom
 export async function cancelProjectAction(_prev: FormState, form: FormData): Promise<FormState> {
   const projectId = form.get("projectId");
   if (!isValidId(projectId)) return fail("invalid_input");
-  const result = await source().cancelRun(projectId);
+  const result = await (await source()).cancelRun(projectId);
   if (!result.ok) return fail(result.code);
   revalidatePath("/studio");
   revalidatePath(projectPath(projectId), "layout");
@@ -157,7 +160,7 @@ export async function resolveReviewAction(_prev: FormState, form: FormData): Pro
   if (!isValidId(projectId) || (decision !== "retry" && decision !== "accept")) {
     return fail("invalid_input");
   }
-  const result = await source().resolveReview(projectId, decision);
+  const result = await (await source()).resolveReview(projectId, decision);
   if (!result.ok) return fail(result.code);
   revalidatePath(projectPath(projectId), "layout");
   return OK;
@@ -208,7 +211,7 @@ export async function approveRevisionAction(_prev: FormState, form: FormData): P
   if (!isValidId(projectId) || !change || !Number.isInteger(expectedTotal)) {
     return fail("invalid_input");
   }
-  const result = await source().approveRevision(projectId, change, expectedTotal);
+  const result = await (await source()).approveRevision(projectId, change, expectedTotal);
   return afterMutation(result, () => redirect(projectPath(projectId, "san-xuat")));
 }
 
@@ -217,12 +220,12 @@ export async function approveRevisionAction(_prev: FormState, form: FormData): P
 export async function deleteProjectAction(_prev: FormState, form: FormData): Promise<FormState> {
   const projectId = form.get("projectId");
   if (!isValidId(projectId)) return fail("invalid_input");
-  const project = await source().getProject(projectId);
+  const project = await (await source()).getProject(projectId);
   if (!project) return fail("not_found");
   if (text(form, "confirmTitle").trim() !== project.title) {
     return fail("invalid_input", { confirmTitle: "Tên dự án nhập vào chưa khớp." });
   }
-  const result = await source().deleteProject(projectId);
+  const result = await (await source()).deleteProject(projectId);
   if (!result.ok) return fail(result.code);
   revalidatePath("/studio");
   redirect("/studio?da-xoa=1");
@@ -233,7 +236,7 @@ export async function deleteProjectAction(_prev: FormState, form: FormData): Pro
 export async function createOrderAction(_prev: FormState, form: FormData): Promise<FormState> {
   const packageId = form.get("packageId");
   if (!isValidId(packageId)) return fail("invalid_input");
-  const result = await source().createOrder(packageId);
+  const result = await (await source()).createOrder(packageId);
   if (!result.ok) return fail(result.code);
   redirect(`/credit/don/${encodeURIComponent(result.value.orderId)}`);
 }
@@ -241,7 +244,7 @@ export async function createOrderAction(_prev: FormState, form: FormData): Promi
 export async function markTransferredAction(_prev: FormState, form: FormData): Promise<FormState> {
   const orderId = form.get("orderId");
   if (!isValidId(orderId)) return fail("invalid_input");
-  const result = await source().markTransferred(orderId);
+  const result = await (await source()).markTransferred(orderId);
   if (!result.ok) return fail(result.code);
   revalidatePath(`/credit/don/${orderId}`);
   return OK;
@@ -251,7 +254,7 @@ export async function markTransferredAction(_prev: FormState, form: FormData): P
 export async function simulateIpnAction(_prev: FormState, form: FormData): Promise<FormState> {
   const orderId = form.get("orderId");
   const outcome = text(form, "outcome");
-  const s = source();
+  const s = await source();
   if (!s.simulateIpn) return fail("invalid_state");
   if (!isValidId(orderId) || (outcome !== "paid" && outcome !== "failed")) {
     return fail("invalid_input");
@@ -269,7 +272,7 @@ export async function saveConsentAction(_prev: FormState, form: FormData): Promi
     voiceProcessing: form.get("voiceProcessing") === "on",
     imageReferences: form.get("imageReferences") === "on",
   };
-  const result = await source().setConsent(consent);
+  const result = await (await source()).setConsent(consent);
   if (!result.ok) return fail(result.code);
   revalidatePath("/cai-dat");
   return { ...OK, saved: true };

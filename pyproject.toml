@@ -22,6 +22,8 @@ dev = [
     "ruff>=0.9",
     "celery-types>=0.22",
     "bandit>=1.8",
+    "boto3-stubs[s3]>=1.44.23",
+    "types-defusedxml>=0.7.0.20260504",
 ]
 
 [tool.ruff]
@@ -38,6 +40,8 @@ ignore = []
 "**/tests/**" = ["S101", "S105", "S106"]
 "tests/**" = ["S101", "S105", "S106"]
 "scripts/**" = ["T20"]
+# Column lists are module constants; every value is a bound parameter.
+"packages/backend/src/phimai/persistence/projects.py" = ["S608"]
 
 [tool.mypy]
 python_version = "3.12"

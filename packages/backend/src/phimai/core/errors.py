@@ -64,3 +64,26 @@ class ProviderNotEnabledError(PhimAIError):
     code = ErrorCode.PROVIDER_NOT_ENABLED
     http_status = 503
     safe_message = "Provider is not enabled."
+
+
+class UnauthenticatedError(PhimAIError):
+    """Missing, malformed, expired or untrusted credentials. Detail is never sent to clients."""
+
+    code = ErrorCode.UNAUTHENTICATED
+    http_status = 401
+    safe_message = "Authentication required."
+
+
+class ForbiddenError(PhimAIError):
+    code = ErrorCode.FORBIDDEN
+    http_status = 403
+    safe_message = "Forbidden."
+
+
+class AuthenticationUnavailableError(DependencyUnavailableError):
+    """Identity cannot be verified right now (not configured, or signing keys unreachable).
+
+    Fails closed with 503 instead of 401 so clients do not discard a session that may be valid.
+    """
+
+    safe_message = "Authentication is temporarily unavailable."

@@ -65,3 +65,54 @@ def test_heartbeat_validates_input() -> None:
     assert heartbeat.run("abc123") == {"status": "ok", "nonce": "abc123"}
     with pytest.raises(ValueError, match="alphanumeric"):
         heartbeat.run("$(rm -rf /)")
+
+
+def test_project_tasks_registered_and_routed(app) -> None:  # type: ignore[no-untyped-def]
+    from phimai.projects.service import PROCESS_UPLOAD_TASK, PURGE_PROJECT_TASK
+
+    assert app.amqp.router.route({}, PROCESS_UPLOAD_TASK)["queue"].name == "memory_ingestion"
+    assert app.amqp.router.route({}, PURGE_PROJECT_TASK)["queue"].name == "maintenance"
+
+
+def _envelope(task_type: str, **overrides: object) -> dict[str, object]:
+    from uuid import uuid4
+
+    body: dict[str, object] = {
+        "task_type": task_type,
+        "operation_id": str(uuid4()),
+        "job_id": str(uuid4()),
+        "tenant_id": str(uuid4()),
+        "project_id": str(uuid4()),
+    }
+    body.update(overrides)
+    return body
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        _envelope("phimai.maintenance.purge_project"),  # wrong task type for this handler
+        _envelope("phimai.memory.process_upload", project_id=None),
+        _envelope("phimai.memory.process_upload", file_bytes="AAAA"),  # extra fields refused
+        {"task_type": "phimai.memory.process_upload"},
+    ],
+)
+def test_process_upload_rejects_bad_envelopes(raw: dict[str, object]) -> None:
+    from phimai_worker.tasks.projects import process_upload
+
+    with pytest.raises(ValueError):  # noqa: PT011 - pydantic ValidationError is a ValueError
+        process_upload.run(raw)
+
+
+def test_processing_fails_closed_without_storage_or_scanner() -> None:
+    from phimai_worker.tasks.projects import _processor
+
+    with pytest.raises(ConfigurationError):
+        _processor(SETTINGS)
+
+
+def test_scan_retry_backoff_is_bounded() -> None:
+    from phimai_worker.tasks.projects import SCAN_RETRY_MAX_COUNTDOWN, _scan_countdown
+
+    assert [_scan_countdown(n) for n in range(5)] == [30, 60, 120, 240, 480]
+    assert _scan_countdown(20) == SCAN_RETRY_MAX_COUNTDOWN

@@ -4,13 +4,13 @@ import { ProjectCard, studioStyles as s } from "@/components/studio";
 import { Banner, ButtonLink, EmptyState, PageHeader } from "@/components/ui";
 import { requestTime } from "@/lib/studio/clock";
 import { projectHref } from "@/lib/studio/routes";
-import { getStudioDataSource } from "@/lib/studio/source";
+import { getAuthorizedDataSource } from "@/lib/studio/authorized";
 
 export const metadata: Metadata = { title: "Dự án của tôi" };
 
 export default async function StudioHome() {
   const now = new Date(await requestTime());
-  const source = getStudioDataSource();
+  const source = await getAuthorizedDataSource();
   if (!source) return null;
   const projects = await source.listProjects();
   const needsAction = projects.filter(

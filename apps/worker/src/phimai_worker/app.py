@@ -15,7 +15,7 @@ from kombu import Queue
 from phimai.core.config import Settings
 from phimai.execution.queues import QUEUE_POLICIES, QueueName, queue_for_task
 
-TASK_MODULES = ("phimai_worker.tasks.maintenance",)
+TASK_MODULES = ("phimai_worker.tasks.maintenance", "phimai_worker.tasks.projects")
 
 
 def route_task(

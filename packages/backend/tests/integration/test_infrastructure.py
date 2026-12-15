@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from phimai.caching.client import CacheCheck, create_cache_client
 from phimai.core.config import Environment, Settings, get_settings
 from phimai.execution.broker import BrokerCheck, create_broker_probe_client
-from phimai.persistence.database import create_async_db_engine
+from phimai.persistence.database import create_async_db_engine, create_sync_db_engine
 from phimai.persistence.health import DatabaseCheck
 
 pytestmark = pytest.mark.integration
@@ -81,10 +81,21 @@ async def test_pgvector_distance_query(engine: AsyncEngine) -> None:
 
 
 def test_migrations_roundtrip(settings: Settings) -> None:
-    """Downgrade to base and upgrade to head. Safe at P00 (no tables); revisit once data exists."""
+    """Downgrade to base and upgrade to head on the local database.
+
+    Since 0002 this deletes every local user and audit row (documented in the migration). The
+    phimai_app role survives downgrade, so the runtime login role keeps its membership.
+    """
     config = Config(str(REPO_ROOT / "alembic.ini"))
     command.downgrade(config, "base")
     command.upgrade(config, "head")
+    runtime = create_sync_db_engine(settings)
+    try:
+        with runtime.connect() as conn:
+            # Membership and grants are restored: the runtime role reads (and RLS hides) rows.
+            assert conn.scalar(text("SELECT count(*) FROM users")) == 0
+    finally:
+        runtime.dispose()
 
 
 async def test_cache_and_broker_are_separate_with_correct_policies(

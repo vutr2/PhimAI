@@ -1,6 +1,8 @@
 # Build context hygiene: never send secrets, VCS data, caches or local builds to the daemon.
 .env
 .env.*
+**/.env
+**/.env.*
 !.env.example
 .git
 **/.venv

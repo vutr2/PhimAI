@@ -6,13 +6,18 @@ from alembic import context
 from sqlalchemy import create_engine, pool
 
 from phimai.core.config import get_settings
+from phimai.core.errors import ConfigurationError
 from phimai.persistence.base import Base
 
 target_metadata = Base.metadata
 
 
 def _url() -> str:
-    return get_settings().database_url.get_secret_value()
+    """Migrations run as the schema owner, never as the runtime role (P01)."""
+    url = get_settings().migration_database_url
+    if url is None:
+        raise ConfigurationError("PHIMAI_MIGRATION_DATABASE_URL is required for migrations")
+    return url.get_secret_value()
 
 
 def run_migrations_offline() -> None:

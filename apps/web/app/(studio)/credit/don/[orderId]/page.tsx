@@ -10,7 +10,7 @@ import { requestTime } from "@/lib/studio/clock";
 import { formatCredits, formatDateTime, formatVnd } from "@/lib/studio/format";
 import { orderStatusMeta } from "@/lib/studio/labels";
 import { isValidId } from "@/lib/studio/routes";
-import { getStudioDataSource } from "@/lib/studio/source";
+import { getAuthorizedDataSource } from "@/lib/studio/authorized";
 
 export const metadata: Metadata = { title: "Đơn nạp credit" };
 
@@ -25,7 +25,7 @@ export default async function OrderPage({
 }) {
   const serverNowMs = await requestTime();
   const { orderId } = await params;
-  const source = getStudioDataSource();
+  const source = await getAuthorizedDataSource();
   if (!source || !isValidId(orderId)) notFound();
   const order = await source.getOrder(orderId);
   if (!order) notFound();

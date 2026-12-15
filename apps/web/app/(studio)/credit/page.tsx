@@ -7,7 +7,7 @@ import { Banner, ButtonLink, EmptyState, PageHeader, Panel } from "@/components/
 import { formatCredits } from "@/lib/studio/format";
 import { ledgerKindMeta } from "@/lib/studio/labels";
 import { isValidId, projectPath } from "@/lib/studio/routes";
-import { getStudioDataSource } from "@/lib/studio/source";
+import { getAuthorizedDataSource } from "@/lib/studio/authorized";
 import type { LedgerKind } from "@/lib/studio/types";
 
 export const metadata: Metadata = { title: "Credit & thanh toán" };
@@ -19,7 +19,7 @@ export default async function CreditPage({
 }: {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
-  const source = getStudioDataSource();
+  const source = await getAuthorizedDataSource();
   if (!source) return null;
   const query = await searchParams;
   const [balance, packages, ledger] = await Promise.all([

@@ -2,12 +2,12 @@ import type { Metadata } from "next";
 
 import { CreateProjectForm } from "@/components/client/create-project-form";
 import { PageHeader } from "@/components/ui";
-import { getStudioDataSource } from "@/lib/studio/source";
+import { getAuthorizedDataSource } from "@/lib/studio/authorized";
 
 export const metadata: Metadata = { title: "Tạo phim mới" };
 
 export default async function NewProjectPage() {
-  const source = getStudioDataSource();
+  const source = await getAuthorizedDataSource();
   if (!source) return null;
   const [fee, balance] = await Promise.all([
     source.preproductionEstimate(),

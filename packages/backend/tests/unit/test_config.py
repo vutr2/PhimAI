@@ -22,6 +22,12 @@ PRODUCTION: dict[str, Any] = {
     "redis_broker_url": "rediss://:p@broker.internal:6380/0",
     "provider_mode": "live",
     "cors_allowed_origins": "https://studio.example.vn",
+    "descope_project_id": "P2ProdProject000000",
+    "storage_endpoint_url": "https://acct.r2.cloudflarestorage.com",
+    "storage_bucket": "phimai-prod",
+    "storage_access_key_id": "key-id",
+    "storage_secret_access_key": "key-secret",
+    "clamav_host": "clamav.internal",
 }
 
 
@@ -103,6 +109,12 @@ def test_valid_production_settings() -> None:
         ({"redis_cache_url": "redis://:p@cache.internal:6379/0"}, "TLS"),
         ({"database_url": "postgresql+psycopg://u:p@db.internal/phimai"}, "sslmode"),
         ({"database_url": "postgresql+psycopg://u:p@db.internal/phimai?sslmode=prefer"}, "sslmode"),
+        ({"descope_project_id": None}, "Descope project ID"),
+        ({"descope_project_id": ""}, "Descope project ID"),
+        ({"auth_mode": "test"}, "test identity"),
+        ({"storage_bucket": None}, "storage needs"),
+        ({"storage_endpoint_url": "http://acct.r2.cloudflarestorage.com"}, "https"),
+        ({"clamav_host": None}, "ClamAV"),
     ],
 )
 def test_production_fails_closed(overrides: dict[str, Any], message: str) -> None:
@@ -112,3 +124,66 @@ def test_production_fails_closed(overrides: dict[str, Any], message: str) -> Non
 
 def test_staging_may_use_mock_providers() -> None:
     assert make(env="staging").provider_mode is ProviderMode.MOCK
+
+
+def test_auth_defaults_fail_closed() -> None:
+    settings = make()
+    assert settings.auth_mode.value == "descope"
+    assert settings.descope_project_id is None  # protected routes answer 503 until configured
+
+
+@pytest.mark.parametrize("value", ["short", "has-dash-0000000", "P" * 65, "P2 space 000000"])
+def test_invalid_descope_project_id_rejected(value: str) -> None:
+    with pytest.raises(ValidationError, match="project ID"):
+        make(descope_project_id=value)
+
+
+def test_runtime_and_migration_roles_must_differ() -> None:
+    with pytest.raises(ValidationError, match="must differ"):
+        make(migration_database_url="postgresql+psycopg://u:other@127.0.0.1:5432/phimai")
+    settings = make(migration_database_url="postgresql+psycopg://owner:o@127.0.0.1:5432/phimai")
+    assert "owner:o" not in repr(settings)
+
+
+STORAGE = {
+    "storage_endpoint_url": "http://127.0.0.1:9000/",
+    "storage_bucket": "phimai-dev",
+    "storage_access_key_id": "id",
+    "storage_secret_access_key": "secret",
+}
+
+
+def test_storage_all_or_nothing() -> None:
+    assert not make().storage_configured
+    assert not make(**{k: "" for k in STORAGE}).storage_configured
+    configured = make(**STORAGE)
+    assert configured.storage_configured
+    assert configured.storage_endpoint_url == "http://127.0.0.1:9000"
+    with pytest.raises(ValidationError, match="storage needs"):
+        make(**{**STORAGE, "storage_secret_access_key": ""})
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "ftp://host",
+        "https://host/bucket",
+        "https://user:pw@host",
+        "https://host?x=1",
+        "host-only",
+    ],
+)
+def test_storage_endpoint_shape(endpoint: str) -> None:
+    with pytest.raises(ValidationError, match="storage endpoint"):
+        make(**{**STORAGE, "storage_endpoint_url": endpoint})
+
+
+@pytest.mark.parametrize("bucket", ["A", "Bad_Name", "-lead", "x" * 64])
+def test_storage_bucket_name(bucket: str) -> None:
+    with pytest.raises(ValidationError):
+        make(**{**STORAGE, "storage_bucket": bucket})
+
+
+def test_storage_secret_not_in_repr() -> None:
+    settings = make(**{**STORAGE, "storage_secret_access_key": "r2-secret-xyz"})
+    assert "r2-secret-xyz" not in repr(settings) + str(settings.model_dump())
