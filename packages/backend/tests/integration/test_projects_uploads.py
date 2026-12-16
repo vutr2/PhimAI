@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from phimai.core.config import Settings
 from phimai.core.errors import ConflictError, NotFoundError
 from phimai.execution.contracts import TaskEnvelope
+from phimai.execution.task_names import MEMORY_INGEST_DOCUMENT
 from phimai.persistence import projects as repo
 from phimai.persistence.database import create_task_db_engine
 from phimai.persistence.rls import user_scope
@@ -514,9 +515,11 @@ async def test_duplicate_messages_process_once(
     detail = await harness.service.get_project(alice, project.id)
     assert len(detail.assets) == 1
     assert detail.project.current_version == 2
-    # A ready upload is not re-queued.
+    # A ready upload is not re-queued (the promotion added only its memory ingestion job).
     await harness.service.complete_upload(alice, project.id, upload)
-    assert len(await harness.sent()) == 1
+    tasks = [e.task_type for e in await harness.sent()]
+    assert tasks.count(PROCESS_UPLOAD_TASK) == 1
+    assert tasks.count(MEMORY_INGEST_DOCUMENT) == 1
 
 
 async def test_envelope_for_other_project_is_ignored(
@@ -665,3 +668,19 @@ async def test_purge_ignores_active_and_foreign_projects(
     await harness.service.delete_project(alice, project.id)
     assert await processor.purge_project(bob, project.id) == 0  # not Bob's
     assert harness.store.keys("assets") != set()
+
+
+async def test_promoted_script_queues_memory_ingestion_with_the_document(
+    harness: Harness, two_users: tuple[UUID, UUID]
+) -> None:
+    """P04 hook: the document and its ingestion job commit together (transactional outbox)."""
+    alice, _ = two_users
+    project = await harness.service.create_project(alice, "Bộ nhớ")
+    await harness.upload(alice, project.id, SCRIPT)
+    assert await harness.processor().process((await harness.sent())[-1]) is ProcessOutcome.READY
+    ingest = [e for e in await harness.sent() if e.task_type == MEMORY_INGEST_DOCUMENT]
+    assert len(ingest) == 1
+    versions = (await harness.service.get_project(alice, project.id)).versions
+    documents = {v.script_document_id for v in versions if v.script_document_id is not None}
+    assert {ingest[0].job_id} == documents
+    assert ingest[0].project_id == project.id

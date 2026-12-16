@@ -233,6 +233,20 @@ async def extend_lease(
     return result.rowcount == 1
 
 
+async def lease_held(conn: AsyncConnection, operation_id: UUID, fence: int) -> bool:
+    """True while this claim still holds the lease. Locks the row FOR SHARE, so the reaper cannot
+    re-queue the operation until the caller's transaction ends (domain writes are fenced too)."""
+    return (
+        await conn.execute(
+            text(
+                "SELECT 1 FROM operations WHERE id = :id AND status = 'running' "
+                "AND fence = :fence AND lease_expires_at > now() FOR SHARE"
+            ),
+            {"id": operation_id, "fence": fence},
+        )
+    ).scalar_one_or_none() is not None
+
+
 async def finish_operation(
     conn: AsyncConnection,
     operation_id: UUID,

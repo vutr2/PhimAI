@@ -1,8 +1,8 @@
 # PhimAI
 
-Vietnamese web-first SaaS for producing 30–60 second AI short films. **Status: P00 (repository
-bootstrap) only — no product features yet.** Everything runs locally with deterministic mock
-providers; nothing is deployed and no paid API is called.
+Vietnamese web-first SaaS for producing 30–60 second AI short films. **Status: local development,
+phases P00–P05 and the mock Studio UI (P10a); see the status file.** Everything runs locally with
+deterministic mock providers by default; no backend is deployed and no paid API is called.
 
 Authoritative documents: [handouts.md](handouts.md) (architecture and acceptance),
 [Agent.md](Agent.md) (engineering rules), [skills.md](skills.md) (playbooks).
@@ -32,16 +32,33 @@ deletes local data.
 Host ports are configurable in `.env` (`PHIMAI_HOST_PORT_*`). Postgres and Redis use 55432, 56379
 and 56380 to avoid clashing with locally installed services. Every port binds to 127.0.0.1.
 
+## Self-hosted embeddings (optional, ADR 0012)
+
+The default embedder and reranker are deterministic mocks. Rerank is always on; it must use
+the same backend as the embedder. To use the pinned BGE-M3 and its reranker locally:
+
+```bash
+make models           # verify (sha256) and install the pinned files from the Hugging Face cache;
+                      # add --download via `uv run python scripts/prepare_models.py --download`
+# in .env: uncomment the embedder block (COMPOSE_PROFILES=embedder, PHIMAI_EMBEDDING_BACKEND=local, ...)
+make up               # also starts the embedder (about 1 to 3.5 GB of RAM)
+make eval-retrieval   # Vietnamese retrieval smoke evaluation against the running embedder
+```
+
+Switching the embedding model requires re-indexing existing projects (no back-fill job yet). Give
+Docker Desktop about 8 GB of memory to run the embedder alongside ClamAV and the rest of the stack.
+
 ## Layout
 
 ```text
 apps/api/           FastAPI composition root (routes only; no business rules)
 apps/worker/        Celery composition root (task registration) and the outbox relay process
+apps/embedder/      internal embedding and rerank service (self-hosted models, optional profile)
 apps/web/           Next.js studio (Vietnamese UI)
 packages/backend/   phimai: domain modules, one owner per concern (handouts §3)
 packages/contracts/ OpenAPI schema + generated TypeScript types (make contracts)
 migrations/         single Alembic history
-infra/              compose stack and Dockerfiles
+infra/              compose stack, Dockerfiles and the pinned model lock (models.lock.json)
 tests/e2e/          cross-service smoke tests
 docs/               ADRs, implementation plan and status
 ```

@@ -19,6 +19,7 @@ from phimai.core.config import Settings, get_settings
 from phimai.core.errors import ConfigurationError
 from phimai.execution.contracts import TaskEnvelope
 from phimai.execution.jobs import OperationContext, OperationRunner, RetryLater, RunOutcome
+from phimai.memory.indexer import MemoryPurger
 from phimai.persistence.database import DatabaseEngine, create_task_db_engine
 from phimai.projects.service import (
     PROCESS_UPLOAD_TASK,
@@ -88,6 +89,8 @@ async def _purge(settings: Settings, envelope: TaskEnvelope) -> RunOutcome:
 
     async def handle(context: OperationContext) -> None:
         # Owner and project come from the claimed operation row, not from the message.
+        # Memory first: chunks and embeddings of the deleted project (P04).
+        await MemoryPurger(engine).purge(context.owner_id, context.subject_id)
         try:
             purged = await ProjectPurger(engine, store).purge_project(
                 context.owner_id, context.subject_id

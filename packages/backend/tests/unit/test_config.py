@@ -28,6 +28,13 @@ PRODUCTION: dict[str, Any] = {
     "storage_access_key_id": "key-id",
     "storage_secret_access_key": "key-secret",
     "clamav_host": "clamav.internal",
+    "embedding_backend": "local",
+    "embedder_url": "http://embedder.internal:8080",
+    "embedding_model": "bge-m3@9a0624b8",
+    "embedding_dimensions": 1024,
+    "rerank_backend": "local",
+    "rerank_model": "bge-reranker-v2-m3@953dc6f6",
+    "cache_hmac_key": "c" * 64,
 }
 
 
@@ -187,3 +194,65 @@ def test_storage_bucket_name(bucket: str) -> None:
 def test_storage_secret_not_in_repr() -> None:
     settings = make(**{**STORAGE, "storage_secret_access_key": "r2-secret-xyz"})
     assert "r2-secret-xyz" not in repr(settings) + str(settings.model_dump())
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"embedding_backend": "mock", "rerank_backend": "mock"}, "mock embeddings"),
+        ({"rerank_backend": "mock"}, "embedder's backend"),
+        ({"cache_hmac_key": None}, "cache HMAC key"),
+    ],
+)
+def test_production_requires_real_embeddings_and_cache_key(
+    overrides: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValidationError, match=message):
+        Settings(**{**PRODUCTION, **overrides})
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"embedding_backend": "local"}, "embedder_url"),
+        ({"embedding_backend": "local", "embedder_url": "ftp://embedder"}, "embedder_url"),
+        ({"embedding_backend": "local", "embedder_url": "http://embedder/path"}, "embedder_url"),
+        ({"cache_hmac_key": "short"}, "at least 32"),
+    ],
+)
+def test_embedder_and_cache_settings_fail_closed(overrides: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        make(**overrides)
+
+
+REAL_MODELS: dict[str, Any] = {
+    "embedding_backend": "local",
+    "embedder_url": "http://embedder:8080",
+    "embedding_model": "bge-m3@9a0624b8",
+    "embedding_dimensions": 1024,
+    "rerank_backend": "local",
+    "rerank_model": "bge-reranker-v2-m3@953dc6f6",
+}
+
+
+def test_rerank_is_always_on_and_matches_the_embedder() -> None:
+    default = make()
+    assert (default.embedding_backend, default.rerank_backend) == ("mock", "mock")
+    assert default.rerank_model == "mock-rerank-v1"
+    real = make(**REAL_MODELS)
+    assert (real.embedding_backend, real.rerank_backend) == ("local", "local")
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"rerank_backend": "none"}, "rerank_backend"),  # there is no way to turn rerank off
+        ({"rerank_backend": "mock"}, "embedder's backend"),  # real vectors, scrambled ranking
+        ({"embedding_backend": "mock"}, "embedder's backend"),
+        ({"rerank_model": "mock-rerank-v1"}, "real rerank_model"),
+        ({"embedding_model": "mock-embed-v1"}, "real embedding_model"),
+    ],
+)
+def test_rerank_misconfiguration_fails_closed(overrides: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        make(**{**REAL_MODELS, **overrides})

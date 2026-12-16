@@ -5,12 +5,13 @@ export
 
 SHELL := /bin/bash
 COMPOSE := docker compose --project-directory . -f infra/compose.yaml --env-file .env
-PY_SRC := packages/backend/src apps/api/src apps/worker/src migrations
-PY_TESTS := conftest.py packages/backend/tests apps/api/tests apps/worker/tests tests/e2e
+PY_SRC := packages/backend/src apps/api/src apps/worker/src apps/embedder/src migrations scripts
+PY_TESTS := conftest.py packages/backend/tests apps/api/tests apps/worker/tests apps/embedder/tests tests/e2e
 
 .DEFAULT_GOAL := help
 .PHONY: help env bootstrap up down down-volumes ps logs migrate downgrade lint format typecheck \
-        test test-unit test-integration test-e2e contracts contracts-check security ci
+        test test-unit test-integration test-e2e contracts contracts-check security models \
+        eval-retrieval ci
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  %-18s %s\n",$$1,$$2}'
@@ -77,11 +78,20 @@ contracts: ## Regenerate OpenAPI schema and web types
 contracts-check: contracts ## Fail if committed contracts are stale
 	git diff --exit-code -- packages/contracts
 
+# The audit covers every extra (the embedder's model stack included). PyTorch's CPU wheels carry a
+# local "+cpu" label that PyPI does not know; advisories are filed against the public release.
 security: ## Local security scans (bandit, pip-audit, npm audit)
-	uv run bandit -q -c pyproject.toml -r packages/backend/src apps/api/src apps/worker/src
+	uv run bandit -q -c pyproject.toml -r packages/backend/src apps/api/src apps/worker/src apps/embedder/src
 	@mkdir -p tmp
-	uv export --frozen --all-packages --no-dev --no-hashes --no-emit-workspace -o tmp/requirements-audit.txt -q
-	uvx pip-audit --strict -r tmp/requirements-audit.txt
+	uv export --frozen --all-packages --all-extras --no-dev --no-hashes --no-emit-workspace -q \
+		| sed -E 's/^(torch==[0-9.]+)\+cpu/\1/' > tmp/requirements-audit.txt
+	uvx pip-audit --strict --no-deps --disable-pip -r tmp/requirements-audit.txt
 	npm audit --audit-level=high
+
+models: ## Verify and install the pinned embedding/rerank models (infra/models.lock.json)
+	uv run python scripts/prepare_models.py
+
+eval-retrieval: ## Retrieval smoke evaluation against the running embedder (needs COMPOSE_PROFILES=embedder)
+	uv run python scripts/eval_retrieval.py
 
 ci: lint typecheck test-unit ## Checks that need no running services

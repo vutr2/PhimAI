@@ -29,7 +29,7 @@ jobs:
       - run: uv sync --all-packages --frozen --python 3.12
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run mypy packages/backend/src apps/api/src apps/worker/src migrations packages/backend/tests apps/api/tests apps/worker/tests tests/e2e conftest.py
+      - run: uv run mypy packages/backend/src apps/api/src apps/worker/src apps/embedder/src migrations scripts packages/backend/tests apps/api/tests apps/worker/tests apps/embedder/tests tests/e2e conftest.py
       - run: uv run pytest -m "not integration and not e2e"
 
   web:
@@ -87,11 +87,14 @@ jobs:
         run: docker run --rm -v "$PWD:/src" semgrep/semgrep semgrep scan --config p/default --error --metrics off /src
       - run: uv sync --all-packages --frozen --python 3.12
       - name: SAST (bandit)
-        run: uv run bandit -q -c pyproject.toml -r packages/backend/src apps/api/src apps/worker/src
+        run: uv run bandit -q -c pyproject.toml -r packages/backend/src apps/api/src apps/worker/src apps/embedder/src
       - name: Python dependency audit (pip-audit)
         run: |
-          uv export --frozen --all-packages --no-dev --no-hashes --no-emit-workspace -o requirements-audit.txt -q
-          uvx pip-audit --strict -r requirements-audit.txt
+          # Every extra, the embedder's model stack included. PyTorch CPU wheels carry a local "+cpu"
+          # label unknown to PyPI; advisories are filed against the public release.
+          uv export --frozen --all-packages --all-extras --no-dev --no-hashes --no-emit-workspace -q \
+            | sed -E 's/^(torch==[0-9.]+)\+cpu/\1/' > requirements-audit.txt
+          uvx pip-audit --strict --no-deps --disable-pip -r requirements-audit.txt
       - run: npm ci
       - name: Node dependency audit
         run: npm audit --audit-level=high
@@ -114,9 +117,11 @@ jobs:
         run: make up
       - run: make test-integration
       - run: make test-e2e
+      - name: Build the embedder image (model weights are mounted at run time, not baked in)
+        run: docker compose --project-directory . -f infra/compose.yaml --env-file .env --profile embedder build embedder
       - name: Container image scan (trivy)
         run: |
-          for image in phimai-api:local phimai-worker:local phimai-web:local; do
+          for image in phimai-api:local phimai-worker:local phimai-web:local phimai-embedder:local; do
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed "$image"
           done
       - name: Stack logs on failure

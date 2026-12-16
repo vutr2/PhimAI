@@ -22,6 +22,15 @@ x-backend-env: &backend-env
   PHIMAI_STORAGE_SECRET_ACCESS_KEY: ${PHIMAI_STORAGE_SECRET_ACCESS_KEY:-}
   PHIMAI_CLAMAV_HOST: clamav
   PHIMAI_CLAMAV_PORT: "3310"
+  # Memory (P04/P05). "mock" unless the embedder profile is on (ADR 0012); see .env.example.
+  # Rerank is always on and must use the embedder's backend (owner decision 2026-12-16).
+  PHIMAI_EMBEDDING_BACKEND: ${PHIMAI_EMBEDDING_BACKEND:-mock}
+  PHIMAI_RERANK_BACKEND: ${PHIMAI_RERANK_BACKEND:-mock}
+  PHIMAI_EMBEDDER_URL: http://embedder:8080
+  PHIMAI_EMBEDDING_MODEL: ${PHIMAI_EMBEDDING_MODEL:-mock-embed-v1}
+  PHIMAI_EMBEDDING_DIMENSIONS: ${PHIMAI_EMBEDDING_DIMENSIONS:-256}
+  PHIMAI_RERANK_MODEL: ${PHIMAI_RERANK_MODEL:-mock-rerank-v1}
+  PHIMAI_CACHE_HMAC_KEY: ${PHIMAI_CACHE_HMAC_KEY:?run make env}
 
 x-hardening: &hardening
   read_only: true
@@ -171,6 +180,40 @@ services:
       start_period: 10s
     stop_grace_period: 15s
     <<: *hardening
+
+  # Self-hosted BGE-M3 embeddings and reranker (ADR 0012). Opt-in: COMPOSE_PROFILES=embedder,
+  # after `python3 scripts/prepare_models.py` has installed the pinned, verified model files.
+  # Offline: it never downloads anything; the model directory is mounted read-only.
+  embedder:
+    profiles: ["embedder"]
+    build:
+      context: .
+      dockerfile: infra/docker/python.Dockerfile
+      args: { PACKAGE: phimai-embedder, EXTRAS: model }
+    image: phimai-embedder:local
+    command:
+      ["uvicorn", "--factory", "phimai_embedder.app:create_app", "--host", "0.0.0.0",
+       "--port", "8080", "--no-server-header", "--timeout-graceful-shutdown", "20"]
+    environment:
+      EMBEDDER_MODEL_DIR: /models
+      EMBEDDER_CONCURRENCY: ${PHIMAI_EMBEDDER_CONCURRENCY:-1}
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      HF_HOME: /tmp/hf
+      TORCH_HOME: /tmp/torch
+    volumes: ["./infra/.data/models:/models:ro"]
+    # Published on localhost only, for local benchmarks; the API and worker use the network name.
+    ports: ["127.0.0.1:${PHIMAI_HOST_PORT_EMBEDDER:-58080}:8080"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=3).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    read_only: true
+    tmpfs: ["/tmp:size=512m"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
 
   web:
     build:

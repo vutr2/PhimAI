@@ -1,19 +1,29 @@
 # uv workspace root (virtual: not itself an installable package).
-# Members: shared backend package + two composition roots (API, worker).
+# Members: shared backend package, two composition roots (API, worker) and the self-hosted
+# embedding service (ADR 0012), which does not depend on the backend.
 
 [tool.uv.workspace]
-members = ["packages/backend", "apps/api", "apps/worker"]
+members = ["packages/backend", "apps/api", "apps/worker", "apps/embedder"]
 
 [tool.uv.sources]
 phimai-backend = { workspace = true }
 phimai-api = { workspace = true }
 phimai-worker = { workspace = true }
+phimai-embedder = { workspace = true }
+# CPU-only torch on Linux (the embedder image): the default wheels bundle CUDA (gigabytes).
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [dependency-groups]
 dev = [
     "phimai-backend",
     "phimai-api",
     "phimai-worker",
+    "phimai-embedder",
     "alembic>=1.14",
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
@@ -49,12 +59,17 @@ python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
 warn_unreachable = true
-mypy_path = ["packages/backend/src", "apps/api/src", "apps/worker/src"]
+mypy_path = ["packages/backend/src", "apps/api/src", "apps/worker/src", "apps/embedder/src"]
 explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+# Installed only in the embedder image (extra "model"), never on dev machines or CI.
+module = ["sentence_transformers", "sentence_transformers.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 addopts = ["--import-mode=importlib", "--strict-markers", "-ra"]
-testpaths = ["packages/backend/tests", "apps/api/tests", "apps/worker/tests", "tests/e2e"]
+testpaths = ["packages/backend/tests", "apps/api/tests", "apps/worker/tests", "apps/embedder/tests", "tests/e2e"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [

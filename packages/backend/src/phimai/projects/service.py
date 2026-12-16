@@ -29,6 +29,7 @@ from phimai.core.errors import (
 )
 from phimai.execution.contracts import TaskEnvelope
 from phimai.execution.jobs import JobQueue
+from phimai.execution.task_names import MEMORY_INGEST_DOCUMENT
 from phimai.persistence import projects as repo
 from phimai.persistence.database import DatabaseEngine, DbConnection
 from phimai.persistence.projects import AssetRow, ProjectRow, UploadRow, VersionRow
@@ -61,6 +62,7 @@ PURGE_PROJECT_TASK = "phimai.maintenance.purge_project"
 # Attempts per operation (P03). Upload processing retries while the scanner is unavailable.
 PROCESS_UPLOAD_MAX_ATTEMPTS = 7
 PURGE_PROJECT_MAX_ATTEMPTS = 5
+INGEST_DOCUMENT_MAX_ATTEMPTS = 5
 CLAIM_LEASE_SECONDS = 600
 MAX_STORED_BYTES = 16 * 1024 * 1024
 
@@ -299,11 +301,14 @@ class UploadProcessor:
         store: ObjectStore,
         scanner: ClamdScanner,
         parser: Callable[[FileType, bytes], ParseOutput] = run_parser,
+        *,
+        jobs: JobQueue | None = None,
     ) -> None:
         self._engine = engine
         self._store = store
         self._scanner = scanner
         self._parse = parser
+        self._jobs = jobs or JobQueue()
 
     async def process(self, envelope: TaskEnvelope) -> ProcessOutcome:
         user_id, upload_id = envelope.tenant_id, envelope.job_id
@@ -434,6 +439,17 @@ class UploadProcessor:
                         upload.project_id,
                         project.current_version,
                         document_id,
+                    )
+                    # Memory ingestion (P04) is queued with the document, atomically.
+                    await self._jobs.enqueue(
+                        conn,
+                        owner_id=upload.owner_id,
+                        task_type=MEMORY_INGEST_DOCUMENT,
+                        subject_id=document_id,
+                        project_id=upload.project_id,
+                        expected_version=version,
+                        max_attempts=INGEST_DOCUMENT_MAX_ATTEMPTS,
+                        admission=False,
                     )
                 updated = await repo.set_upload_status(
                     conn,

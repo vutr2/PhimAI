@@ -4,13 +4,322 @@
 |---|---|---|---|
 | P00 Bootstrap | **PASS** (local) | 2026-12-06 | Below |
 | P10a Studio UI on mock data | **PASS** (local, pending owner visual review) | 2026-12-09 | Below; ADR 0005 |
-| P01 Identity + RLS | **PARTIAL**: web sign-in, API auth + RLS, and web→API session connected; vector/cache/SSE/URL isolation waits for those subsystems (P02+) | 2026-12-11 | Below; ADR 0006, 0007, 0008 |
+| P01 Identity + RLS | **PARTIAL**: web sign-in, API auth + RLS, and web→API session connected; vector and cache isolation verified in P05 (ADR 0012); SSE/URL isolation waits for those subsystems | 2026-12-11 | Below; ADR 0006, 0007, 0008 |
 | P02 Projects + secure upload | **PARTIAL**: everything implemented and tested locally with real PostgreSQL and ClamAV; the R2 adapter is untested against R2 until the owner configures the dev bucket | 2026-12-11 | Below; ADR 0009 |
 | P03 Durable jobs + outbox | **PASS** (local) | 2026-12-15 | Below; ADR 0010 |
-| P10b, P04–P09, P11–P13 | Not started | — | Order changed by owner on 2026-12-09: UI first (ADR 0005) |
+| P04 Memory writer + ingestion | **PASS** (local); embedding model decided in P05 (BGE-M3, ADR 0012) | 2026-12-15 | Below; ADR 0011 |
+| P05 Memory reader + secure cache | **PASS** (local); rerank always on (owner, 2026-12-16); self-hosted BGE-M3 optional (mock stays default); production isolation and sizing open | 2026-12-16 | Below; ADR 0012 |
+| P10b, P06–P09, P11–P13 | Not started | — | Order changed by owner on 2026-12-09: UI first (ADR 0005) |
 
 The owner deployed the mock web demo (P10a) to Vercel on their own account (2026-12-11, `PHIMAI_ENV=test`, sample data). No backend is deployed; the API runs only in the local compose stack. No paid API or payment provider has been used. All providers
 are deterministic mocks.
+
+---
+
+## P05: memory reader and secure cache (ADR 0012)
+
+**Acceptance (handouts §17):**
+
+| Criterion | Status | Evidence |
+|---|---|---|
+| Scope filters before search | **Met** | Owner (RLS), project, published status, version window and approval are in the SQL `WHERE` of both the full-text and vector queries, before ranking. Identical queries in Alice's and Bob's projects never return the other's chunks; drafts appear only when asked for and are labelled (`test_scope_filters_apply_before_search_and_identical_queries_never_leak`, `test_drafts_are_excluded_unless_asked_and_always_labelled`) |
+| Token cap | **Met** | Default 4,000 tokens, 50 to 32,000 per query; facts are packed first and the bundle reports truncation (`test_token_budget_caps_the_context`, `test_structured_facts_come_first_exactly_and_before_indexing`) |
+| Rerank always on (owner decision, 2026-12-16) | **Met** | No setting turns it off; the reranker must use the embedder's backend; production requires the real one. The composed reader always reranks, with the mock and with the real models (live check: hit@1 15 of 16). A rerank failure fails the retrieval and caches nothing (`test_rerank_decides_the_final_order_and_its_failure_is_never_hidden`, `test_rerank_misconfiguration_fails_closed`) |
+| Stale cache rejected | **Met** | A new index version is a new key. Forged entries (another user's chunk ids, under the current schema) are re-read through RLS, rejected and deleted. Undecodable bytes and malformed query embeddings are rejected and recomputed. A Redis outage falls back to uncached search |
+| Indexing race test | **Met** | Retrieval pinned to version 1 stays consistent while version 2 publishes concurrently; `wait_for_indexed` gives read-your-writes. Five concurrent identical queries compute once (single-flight); a lock holder rechecks the cache; an expired holder cannot release the next lease |
+
+### Implemented files
+
+**Self-hosted models and the embedder service:**
+
+- `infra/models.lock.json`: pinned revisions, with a sha256 for every file.
+- `scripts/prepare_models.py` (`make models`): verified install from the Hugging Face cache, or
+  with `--download`. Lock entries are validated; pickle formats are refused.
+- `apps/embedder/` (new workspace member `phimai-embedder`):
+  - `models.py`: model loading, which refuses pickle files and links escaping the model folder.
+  - `app.py`: bounded `/v1/embed` and `/v1/rerank`, plus `/healthz` and `/readyz`.
+  - 9 tests with fake backends.
+- `infra/compose.yaml`: an opt-in `embedder` service (profile), hardened and offline, with
+  weights mounted read-only; new backend settings.
+- `infra/docker/python.Dockerfile`: an `EXTRAS` build argument.
+- Root `pyproject.toml`: the workspace member, and the PyTorch CPU index on Linux.
+- `scripts/eval_retrieval.py` (`make eval-retrieval`): the retrieval smoke evaluation.
+
+**Backend (`packages/backend/src/phimai/`):**
+
+- `memory/reader.py`: `MemoryReader`, `RetrievalQuery` (NFC, blank queries refused),
+  `ContextBundle.render` (escaped, untrusted-data header) and `wait_for_indexed`.
+- `persistence/retrieval.py`: lexical and vector candidates, visible chunks by id, and current
+  approved subjects. Literal SQL only.
+- `rag/search.py`: query terms, tsquery building, weighted RRF, overlap removal and packing.
+- `rag/rerank.py`: `ChunkReranker`, which goes through the gate.
+- `caching/secure.py`: `CacheKeyFactory` (HMAC) and `SecureCache` (typed values, `reject`,
+  single-flight lock, fail-safe).
+- `providers/local.py`: `LocalEmbeddingProvider` and `LocalReranker` (httpx, validated
+  responses).
+- `providers/contracts.py`: the rerank port. `providers/factory.py`: builders that raise
+  `ConfigurationError`.
+- `security/gateway.py`: `ZeroCostGate` and the `RERANK` call kind.
+- `core/config.py`: embedding and rerank backends, embedder URL and timeout, cache HMAC key, and
+  retrieval budget, candidates and TTL. Production requires the real embedder and the key.
+- `memory/schemas.py`: the subject-key pattern, shared with the reader.
+
+**Worker, migration, CI and tests:**
+
+- `apps/worker/tasks/memory.py`: `reranker()` and the `memory_reader()` builder.
+- `migrations/versions/0006_retrieval.py`: the generated `body_tsv` column (`simple`
+  configuration) and a partial GIN index on published chunks.
+- Makefile: typecheck now covers `apps/embedder` and `scripts`; new targets `models` and
+  `eval-retrieval`; `security` audits every extra.
+- CI: the same typecheck scope; bandit on the embedder; pip-audit with all extras; the embedder
+  image is built and scanned by Trivy.
+- Tests:
+  - `tests/unit/test_retrieval_units.py` (21 tests).
+  - `tests/integration/test_retrieval.py` (17 tests).
+  - `apps/worker/tests/test_memory_reader_wiring.py` (3 tests).
+  - New production, rerank and misconfiguration cases in `tests/unit/test_config.py`.
+
+### Commands executed and actual results (2026-12-16, macOS arm64, Docker Desktop)
+
+| Command | Result |
+|---|---|
+| `make lint`, `make typecheck` | ruff clean; mypy clean (137 files, now including `apps/embedder` and `scripts`); eslint and tsc clean |
+| `make test-unit` | **360 passed, 1 skipped** (Linux-only RLIMIT_AS); web **100 passed** |
+| `make up`, `make migrate` | 8 services healthy; migration 0006 at head |
+| `make test-integration` | 3 runs before the rerank decision: **96 passed, 5 skipped** each time; after it: **97 passed, 5 skipped** (R2 not configured) |
+| `make test-e2e` | **15 passed** |
+| `make security` | bandit clean (embedder included); pip-audit, all extras including torch and transformers: no known vulnerabilities; npm audit: 0 |
+| Semgrep `p/default` on the working tree | **0 findings** |
+| gitleaks on all changed and new files (`.env` excluded) | no leaks |
+| Trivy fs (HIGH, CRITICAL) | clean |
+| Trivy image, fresh builds of api, worker, web and embedder | clean (see below) |
+| `make contracts-check` | unchanged |
+| `make models` | 16 files verified by sha256 |
+| `make eval-retrieval` (4 runs) | identical quality figures each run (table in ADR 0012) |
+| Live check with both real models through `memory_reader` | always `lexical, vector, rerank`; hit@1 15 of 16; about 1.5 s per retrieval |
+
+Problems found and fixed during the work (not hidden):
+
+- **Reranker double sigmoid:** scores came out at about 0.5. The `CrossEncoder` in
+  sentence-transformers 6.3 already applies a sigmoid; the manual one was removed and the score
+  range is now validated.
+- **Equal-weight fusion** was worse than vector search alone (hit@3 0.88 against 1.00). Full-text
+  search now has weight 0.5.
+- **Non-reproducible ranking:** ties were broken by random chunk ids, so the evaluation varied
+  between indexing runs. Ties now go to the earlier passage. A test fails without this fix and
+  passes with it (checked both ways).
+- **Missing recheck after acquiring the single-flight lock** (S07). Added, with a test that fails
+  without it (checked).
+- **Case-folded cache keys:** "Mai" and "mai" shared a ranking, although their embeddings differ.
+  Keys now use the exact NFC text.
+- **The forged-entry test** used an old schema version, so it never reached the RLS re-read it
+  meant to test. Fixed. That exposed rejected entries being kept and counted twice; rejected
+  entries are now deleted (`SecureCache.reject`).
+- **No query-embedding cache** (S06). Added, scoped to owner and project. A new index version no
+  longer re-embeds the same question.
+- **Semgrep** flagged SHA-1 and dynamic `urlopen` in the model installer:
+  - SHA-1 was removed; every file is now pinned by sha256.
+  - Lock entries are validated before a URL is built, and the single `urlopen` carries a
+    justified `nosemgrep`.
+- **Trivy** found 3 Debian advisories (util-linux CVE-2026-53613, glibc CVE-2026-136270) in
+  stale cached image layers. A build with `--pull --no-cache` picks up the fixed packages, and
+  CI builds without a cache.
+- **The pip-audit `--strict` gate** would fail on Linux because of `torch==2.15.0+cpu`, which is
+  unknown to PyPI. The `+cpu` local label is stripped before auditing; advisories are filed
+  against the public release.
+- **The new retrieval settings and `build_reranker` were unused.** They are now wired through
+  `memory_reader`, which has tests.
+- **Indexing calls could exceed the 30 s timeout.** Each indexing batch of up to 64 chunks was
+  sent in one call. On CPU, a 24-chunk document alone takes 30.8 s, so long documents would fail
+  to index, and queries waited behind them. The client now sends calls of at most 8 texts, which
+  has a unit test.
+
+### Security invariants verified by tests
+
+- Scope comes before search and cache:
+  - Bob never receives Alice's chunks, even with an identical query.
+  - Cache keys include owner, project and version.
+  - Cached ids are always re-read through RLS.
+- Query embeddings are cached per owner and project, never globally.
+- Retrieved text is rendered as escaped data under an "untrusted data, not instructions"
+  header. A chunk containing `</item></memory>` and a fake `<item trust=...>` cannot break out.
+- Query text cannot inject tsquery syntax (word characters only).
+- Cache values are typed JSON:
+  - Undecodable, oversized or mismatched entries are deleted and treated as misses.
+  - Keys are HMAC digests with no plaintext.
+  - Without an HMAC key there is no cache.
+- Rerank cannot be turned off, cannot be mismatched with the embedder, and its failure is never
+  hidden: retrieval fails and caches nothing.
+- The embedder client:
+  - refuses redirects;
+  - validates the model id, dimension, count, finite values and the score range;
+  - maps failures to dependency errors.
+- The embedder service:
+  - rejects oversized batches and blank or too-long texts;
+  - never echoes input;
+  - runs offline as non-root on a read-only filesystem.
+- Model files are installed only when they match their sha256; pickle formats are never
+  installed or loaded.
+- No paid call is possible: `ZeroCostGate` admits only the mock and the self-hosted model.
+
+### Migration and rollback impact
+
+- 0006 adds a generated column and a partial GIN index to `document_chunks`. Postgres computes
+  the column for existing rows (a table rewrite: fast at today's sizes).
+- Downgrading drops the index and the column. Only derived data is lost.
+- **Switching the embedding backend** from the mock to BGE-M3 makes existing chunks invisible to
+  vector search (it joins on model and dimension) until they are re-indexed. Lexical search
+  keeps working. No back-fill job exists yet.
+
+### Performance (local, macOS arm64, Docker Desktop with 4 CPUs and 5.76 GiB; not production figures)
+
+- **Embedder:**
+  - ready in about 6 s; image 2.02 GB;
+  - RAM: 1.06 GiB idle, 3.54 GiB peak (a batch of 16 long chunks), about 2.1 GiB during the
+    evaluation.
+- **Embedding latency:**
+  - a query: about 75 to 120 ms warm (the first call takes 1.4 s);
+  - a chunk of about 490 words: about 1 to 1.3 s on CPU, in background workers; a 24-chunk
+    document indexed in 30.8 s.
+- **Rerank:** 1.4 to 1.6 s for 16 to 20 documents. Every retrieval reranks.
+- **Retrieval during indexing:** 18.2 s and 10.9 s while the 24-chunk document was indexing;
+  1.5 and 1.7 s once it had finished. All stayed under the 30 s timeout.
+- **Retrieval smoke evaluation** (16 Vietnamese scenes, 16 questions):
+
+  | Method | hit@1 | hit@3 | MRR |
+  |---|---|---|---|
+  | Lexical | 0.62 | 0.75 | 0.70 |
+  | Vector | 0.88 | 1.00 | 0.94 |
+  | Hybrid | 0.88 | 0.94 | 0.92 |
+  | Hybrid + rerank | 0.94 | 1.00 | 0.97 |
+
+  The hybrid p50 was 78 to 83 ms; with rerank, about 1.4 to 1.7 s. Small hand-written set:
+  smoke only.
+- **Cache:** a hit costs one RLS re-read of the cached ids instead of an embedding call and two
+  searches. Hit rate, RAM and cost avoided in real use are **not measured** (no traffic yet).
+
+### Not verified, remaining risks
+
+- **Production isolation of the embedder:** it has no authentication and must sit on a private
+  network only (P12). Server sizing: about 2 to 3.5 GB more RAM.
+- **Retrieval behind indexing:** with one inference slot, a retrieval can wait 10 to 18 s while a
+  long document is indexing. A query-priority lane or a second embedder instance is proposed
+  for P12. If the embedder is down, retrieval fails, and the agent task retries rather than
+  proceeding on unranked context.
+- **Retrieval quality on real scripts:** only a 16-question smoke set exists, and the fusion
+  weights are tuned on it. Diacritic-free queries do not match lexically (`simple`
+  configuration).
+- **Re-embed or back-fill** on a model change; **HNSW** for large projects; **cache metrics**
+  export; **retention** of old index versions: all open, in ADR 0012.
+- **Local resources:** Docker Desktop at 5.76 GiB cannot run the embedder, ClamAV and the full
+  stack together. ClamAV and web were stopped during the evaluation and restarted afterwards.
+  About 8 GB is recommended.
+- **Shared database:** as in P03 and P04, integration tests and the evaluation use the local dev
+  database. The evaluation deletes its throwaway user and project.
+
+---
+
+## P04: memory writer and ingestion (ADR 0011)
+
+**Acceptance (handouts §17):**
+
+| Criterion | Status | Evidence |
+|---|---|---|
+| Director/Producer/Verifier/user writes persist before chunking | **Met** | All 9 write kinds persist canonical text and facts, readable at once with status `pending`, and queue indexing in the same transaction; no chunk exists before indexing (`test_every_write_path_persists_before_indexing`). Uploaded scripts are queued with their document in P02's promotion transaction |
+| Changed chunks only | **Met** | Editing one of 6 scenes embeds exactly 1 chunk; an identical write and a duplicate job make no provider call; a retry after a partial failure embeds only the missing batch (36 of 100) |
+| Index version atomic | **Met** | Chunks become visible only at publish (version v+1) in one transaction; a failure in the second embedding batch publishes nothing; old versions stay queryable when pinned; an older record cannot publish over a newer one; a draft never retires approved canon |
+
+### Implemented files
+
+**Backend (`packages/backend/src/phimai/`):**
+
+- `core/text.py`: canonical normalization, shared with the upload parser (no duplicate logic).
+- `memory/schemas.py`: typed writes, kinds, and the trust/approval policy.
+- `memory/writer.py`: `MemoryWriter` (write, `record_document`, read-your-writes, index version).
+- `memory/indexer.py`: `ContextIndexer` (fenced stage and publish) and `MemoryPurger`.
+- `rag/chunker.py`: narrative chunker with Vietnamese and English headings and exact offsets.
+- `rag/tokens.py`: token heuristic.
+- `rag/embedding.py`: `ChunkEmbedder`, validated and batched.
+- `security/gateway.py`: provider call gate; `MockOnlyGate` until P06 (renamed `ZeroCostGate`
+  in P05, admitting the self-hosted model too).
+- `persistence/memory.py`: literal SQL only.
+- `persistence/operations.py`: `lease_held`.
+- `execution/task_names.py`: cross-module task names.
+- `projects/service.py`: promotion queues memory ingestion.
+- `core/config.py`: embedding and chunk settings.
+
+**Worker, migration and tests:**
+
+- `apps/worker/tasks/memory.py`: `ingest_document` and `index_context` through
+  `OperationRunner`. The purge task removes memory first.
+- `migrations/versions/0005_memory_context.py`: five tables, RLS and grants; no f-strings.
+- Tests:
+  - `tests/unit/test_memory_units.py` (40 tests).
+  - `tests/integration/test_memory.py` (14 tests).
+  - A P02 hook test, and one P02 assertion narrowed to its own task type.
+
+### Commands executed and actual results (2026-12-15, macOS arm64)
+
+| Command | Result |
+|---|---|
+| ruff, `ruff format --check`, mypy | clean (120 files) |
+| `pytest` unit | **314 passed, 1 skipped** (Linux-only RLIMIT_AS, covered by e2e) |
+| `make up` | 8 services healthy; migration 0005 at head; worker registered `phimai.memory.ingest_document` and `index_context` |
+| `make test-integration` | **80 passed, 5 skipped** (R2 not configured) |
+| `make test-e2e` | **15 passed** |
+| `make security` | bandit clean; pip-audit: no known vulnerabilities; npm audit: 0 |
+| Semgrep `p/default` (tracked + new files) | **0 findings** |
+
+Problems found and fixed during the work (not hidden):
+
+- **Architecture test:** `memory` imported `providers` directly (ADR 0001 violation). Fixed by
+  routing embeddings through `rag.ChunkEmbedder`, not by changing the rules.
+- **Heading detection:** prose such as "Nội dung…" and "Chương cuối…" was detected as headings.
+  The regex now requires slug-line separators and whole-word numbers. Unit tests cover both forms.
+- **P02 assertion:** one test counted all outbox rows. Promotion now adds a memory ingestion job
+  by design, so the test counts its own task type.
+
+### Security invariants verified by tests
+
+- Bob cannot read Alice's records, chunks, index version or cache entries, cannot write into her
+  project, and cannot stage chunks in it (RLS).
+- Identical text in Bob's project is embedded for Bob: there is no cross-user cache.
+- A worker that lost its lease (fence moved) can neither stage nor publish.
+- A project deleted while indexing publishes nothing; the purge removes records, chunks,
+  embeddings and versions, and refuses an active project.
+- Writes containing credentials or signed URLs are refused. Agents cannot claim the owner's
+  approval. Repair notes are never canon. The `script` subject is reserved for uploads.
+- No paid embedding call is possible: the gate admits only the mock provider until P06.
+
+### Migration and rollback impact
+
+- Downgrading 0005 drops the five memory tables with their rows (local data loss by design).
+- Upgrading is additive. Existing P02 documents are not back-filled into memory: only scripts
+  promoted after this change are ingested.
+
+### Performance (local, macOS arm64; not production figures)
+
+Chunker throughput:
+
+| Input | Chunks | Time |
+|---|---|---|
+| 3 M characters of short scenes | 12,759 | 0.07 s |
+| 3 M characters of paragraphs, no headings | 3,464 | 0.08 s |
+| 1 M characters as one paragraph (sentence splitting) | 719 | 0.13 s |
+
+- The largest chunk was 599 estimated tokens, under the 800 maximum.
+- The heuristic gives 1.60 tokens per Vietnamese word.
+- Embedding and retrieval quality: **not measured**; the model is not chosen.
+
+### Not verified, remaining risks
+
+- **Embedding model:** a real Vietnamese tokenizer and retrieval benchmark wait for the model
+  choice; this is an owner decision with vendor terms.
+- **Uploaded scripts end to end in the stack** need R2. The flow is covered by integration
+  tests with real PostgreSQL.
+- **Retention:** retired chunk versions accumulate; cleanup is a P05/P12 item.
+- **Back-fill:** P02 documents stored before this change are not in memory.
+- **Shared database:** as in P03, integration tests use the local dev database.
 
 ---
 

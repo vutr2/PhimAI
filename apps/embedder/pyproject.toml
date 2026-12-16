@@ -1,0 +1,24 @@
+[project]
+name = "phimai-embedder"
+version = "0.1.0"
+description = "Self-hosted embedding and reranking service (BGE-M3, internal network only; ADR 0012)."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.34",
+    "pydantic>=2.10",
+]
+
+[project.optional-dependencies]
+# Installed only in the embedder image: the API, worker, dev machines and CI never need torch.
+model = [
+    "sentence-transformers>=3.3",
+    "torch>=2.5",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/phimai_embedder"]

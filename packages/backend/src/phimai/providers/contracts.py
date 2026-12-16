@@ -67,6 +67,19 @@ class EmbeddingResponse(StrictModel):
     input_tokens: int = Field(ge=0)
 
 
+class RerankRequest(StrictModel):
+    operation_id: OperationId = Field(min_length=1, max_length=100)
+    model: str = Field(min_length=1, max_length=100)
+    query: str = Field(min_length=1, max_length=4000)
+    documents: tuple[str, ...] = Field(min_length=1, max_length=100)
+
+
+class RerankResponse(StrictModel):
+    provider: str
+    model: str
+    scores: tuple[float, ...]
+
+
 class MediaResult(StrictModel):
     """Bytes returned by a provider. Callers still validate type/size/duration before storing."""
 
@@ -133,6 +146,12 @@ class EmbeddingProvider(Protocol):
     name: str
 
     async def embed(self, request: EmbeddingRequest) -> EmbeddingResponse: ...
+
+
+class RerankProvider(Protocol):
+    name: str
+
+    async def rerank(self, request: RerankRequest) -> RerankResponse: ...
 
 
 class ImageProvider(Protocol):

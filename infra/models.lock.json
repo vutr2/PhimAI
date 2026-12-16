@@ -1,0 +1,35 @@
+{
+  "_comment": "Pinned self-hosted models (ADR 0012). Only these files are installed, each verified by sha256. hf_blob_id is the upstream git object id of a small (non-LFS) file, recorded only so the pin can be cross-checked against the Hugging Face tree API; the installer does not use it. No pickle formats (.bin/.pt/.pkl).",
+  "models": {
+    "bge-m3": {
+      "repo": "BAAI/bge-m3",
+      "revision": "9a0624b896d81da7492a910ffa53731274b6cf3d",
+      "license": "MIT",
+      "files": {
+        "config.json": {"sha256": "26159e7ad065073448460117eb24b7a4572f6f4e78eadff65dc0a11c052449fa", "hf_blob_id": "e6eda1c72da8f9dc30fdd9b69c73d35af3b7a7ad"},
+        "config_sentence_transformers.json": {"sha256": "1eef72430e7194a1e59680e635aed81ffa083f05668dbc5bb1c56c04c0999c38", "hf_blob_id": "1fba91c78a6c8e17227058ab6d4d3acb5d8630a9"},
+        "modules.json": {"sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf", "hf_blob_id": "952a9b81c0bfd99800fabf352f69c7ccd46c5e43"},
+        "sentence_bert_config.json": {"sha256": "eb9b44b13c0f52a3b3685c3b1cbdea1ba8b04bea123b98f61610048940776eb1", "hf_blob_id": "0140ba1eac83a3c9b857d64baba91969d988624b"},
+        "1_Pooling/config.json": {"sha256": "e54c164a07274f2eb45bb724f54a79d1efcc90c41573887cd9a29aeee0597352", "hf_blob_id": "9bd85925f325e25246d94c4918dc02ab98f2a1b7"},
+        "special_tokens_map.json": {"sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835", "hf_blob_id": "b1879d702821e753ffe4245048eee415d54a9385"},
+        "tokenizer_config.json": {"sha256": "a62b2b6784f990259fddef5f16388693a8043be4f69179e6a5257eeb3f9abac4", "hf_blob_id": "dc69ac559dcba2694012009aaa108c614541789a"},
+        "tokenizer.json": {"sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"},
+        "sentencepiece.bpe.model": {"sha256": "cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865"},
+        "model.safetensors": {"sha256": "993b2248881724788dcab8c644a91dfd63584b6e5604ff2037cb5541e1e38e7e"}
+      }
+    },
+    "bge-reranker-v2-m3": {
+      "repo": "BAAI/bge-reranker-v2-m3",
+      "revision": "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e",
+      "license": "Apache-2.0",
+      "files": {
+        "config.json": {"sha256": "13dcd6c31d9fec9d1d8e158702072f62d7fa7d312a64b9fe057bec9a08cfe41a", "hf_blob_id": "9f62673cb00ec41dcec8947b9ed16f6f2eb23ba2"},
+        "special_tokens_map.json": {"sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835", "hf_blob_id": "b1879d702821e753ffe4245048eee415d54a9385"},
+        "tokenizer_config.json": {"sha256": "7e4c1cc848840aeccdd763458c18dd525eb0f795c992e00ebe9c28554e7db2d4", "hf_blob_id": "328a00a9a560aadcf2a3064f917517359eb3cc26"},
+        "tokenizer.json": {"sha256": "69564b696052886ed0ac63fa393e928384e0f8caada38c1f4864a9bfbf379c15"},
+        "sentencepiece.bpe.model": {"sha256": "cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865"},
+        "model.safetensors": {"sha256": "d9e3e081faff1eefb84019509b2f5558fd74c1a05a2c7db22f74174fcedb5286"}
+      }
+    }
+  }
+}

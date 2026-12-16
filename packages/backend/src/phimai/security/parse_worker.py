@@ -15,11 +15,11 @@ import base64
 import io
 import json
 import sys
-import unicodedata
 import warnings
 import zipfile
 from typing import Any
 
+from phimai.core.text import normalize_canonical_text
 from phimai.security.upload_policy import (
     MAX_IMAGE_PIXELS,
     MAX_IMAGE_SIDE,
@@ -39,9 +39,7 @@ _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
 def normalize_text(raw: str) -> str:
-    text = unicodedata.normalize("NFC", raw.replace("\r\n", "\n").replace("\r", "\n"))
-    text = "".join(c for c in text if c in "\n\t" or unicodedata.category(c) != "Cc")
-    text = "\n".join(line.rstrip() for line in text.split("\n")).strip()
+    text = normalize_canonical_text(raw)
     if not text:
         raise UploadRejectedError(RejectReason.EMPTY)
     if len(text) > MAX_TEXT_CHARS:

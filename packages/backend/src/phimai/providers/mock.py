@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import math
+import re
 import struct
 import wave
 import zlib
@@ -29,6 +30,8 @@ from phimai.providers.contracts import (
     OperationId,
     ProviderJobState,
     ProviderSet,
+    RerankRequest,
+    RerankResponse,
     SoundRequest,
     SpeechRequest,
     VideoJobStatus,
@@ -136,6 +139,24 @@ class MockEmbeddingProvider:
         raw = raw[:dimensions]
         norm = math.sqrt(sum(value * value for value in raw)) or 1.0
         return tuple(value / norm for value in raw)
+
+
+_WORD = re.compile(r"\w+")
+
+
+class MockReranker:
+    """Deterministic stand-in for the cross-encoder: the share of the query's words found in
+    each document, in [0, 1]. Paired with mock embeddings only (Settings enforces it)."""
+
+    name = MOCK_PROVIDER
+
+    async def rerank(self, request: RerankRequest) -> RerankResponse:
+        query = set(_WORD.findall(request.query.casefold()))
+        scores = tuple(
+            len(query & set(_WORD.findall(document.casefold()))) / len(query) if query else 0.0
+            for document in request.documents
+        )
+        return RerankResponse(provider=self.name, model=request.model, scores=scores)
 
 
 class MockImageProvider:

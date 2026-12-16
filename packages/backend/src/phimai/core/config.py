@@ -40,6 +40,21 @@ class AuthMode(StrEnum):
     TEST = "test"
 
 
+class EmbeddingBackend(StrEnum):
+    """``mock``: deterministic, meaningless vectors. ``local``: self-hosted BGE-M3 (ADR 0012)."""
+
+    MOCK = "mock"
+    LOCAL = "local"
+
+
+class RerankBackend(StrEnum):
+    """Rerank is always on (owner decision 2026-12-16, ADR 0012). ``mock``: deterministic word
+    overlap, paired with mock embeddings. ``local``: self-hosted bge-reranker-v2-m3."""
+
+    MOCK = "mock"
+    LOCAL = "local"
+
+
 class LogLevel(StrEnum):
     DEBUG = "DEBUG"
     INFO = "INFO"
@@ -106,6 +121,23 @@ class Settings(BaseSettings):
     relay_poll_interval_seconds: float = Field(default=0.5, gt=0, le=10)
     relay_reconcile_interval_seconds: float = Field(default=15.0, gt=0, le=600)
     relay_stale_dispatch_seconds: int = Field(default=600, ge=30, le=86_400)
+    # Memory indexing (P04). Mock by default; self-hosted BGE-M3 when enabled (ADR 0012).
+    embedding_model: str = Field(default="mock-embed-v1", min_length=1, max_length=100)
+    embedding_dimensions: int = Field(default=256, ge=8, le=4096)
+    chunk_target_tokens: int = Field(default=600, ge=50, le=4000)
+    chunk_max_tokens: int = Field(default=800, ge=50, le=8000)
+    chunk_overlap_tokens: int = Field(default=80, ge=0, le=1000)
+    # Self-hosted embedder and reranker (P05, ADR 0012); internal network only.
+    embedding_backend: EmbeddingBackend = EmbeddingBackend.MOCK
+    rerank_backend: RerankBackend = RerankBackend.MOCK
+    embedder_url: str | None = None
+    rerank_model: str = Field(default="mock-rerank-v1", min_length=1, max_length=100)
+    embedder_timeout_seconds: float = Field(default=30.0, gt=0, le=300)
+    # Retrieval (P05). Proposed defaults (handouts §7, §11), not measured values.
+    cache_hmac_key: SecretStr | None = None
+    retrieval_token_budget: int = Field(default=4000, ge=200, le=32_000)
+    retrieval_candidates: int = Field(default=30, ge=5, le=100)
+    retrieval_cache_ttl_seconds: int = Field(default=900, ge=10, le=86_400)
 
     @field_validator(
         "descope_project_id",
@@ -114,6 +146,8 @@ class Settings(BaseSettings):
         "storage_access_key_id",
         "storage_secret_access_key",
         "clamav_host",
+        "embedder_url",
+        "cache_hmac_key",
         mode="before",
     )
     @classmethod
@@ -209,6 +243,38 @@ class Settings(BaseSettings):
             owner_user = urlsplit(self.migration_database_url.get_secret_value()).username
             if runtime_user == owner_user:
                 raise ValueError("runtime and migration database roles must differ")
+        if not 0 <= self.chunk_overlap_tokens < self.chunk_target_tokens <= self.chunk_max_tokens:
+            raise ValueError("chunk tokens need 0 <= overlap < target <= max")
+        uses_embedder = (
+            self.embedding_backend is EmbeddingBackend.LOCAL
+            or self.rerank_backend is RerankBackend.LOCAL
+        )
+        if uses_embedder:
+            parts = urlsplit(self.embedder_url or "")
+            if (
+                parts.scheme not in {"http", "https"}
+                or not parts.hostname
+                or parts.path
+                not in {
+                    "",
+                    "/",
+                }
+            ):
+                raise ValueError("a local embedder needs embedder_url as scheme://host[:port]")
+        # Rerank is mandatory and must match the embedder: a mock reranker would scramble real
+        # rankings, and a real one over mock candidates measures nothing.
+        if (self.embedding_backend is EmbeddingBackend.LOCAL) != (
+            self.rerank_backend is RerankBackend.LOCAL
+        ):
+            raise ValueError("the reranker must use the embedder's backend (mock or local)")
+        if self.embedding_backend is EmbeddingBackend.LOCAL and self.embedding_model.startswith(
+            "mock-"
+        ):
+            raise ValueError("local embeddings need a real embedding_model")
+        if self.rerank_backend is RerankBackend.LOCAL and self.rerank_model.startswith("mock-"):
+            raise ValueError("the local reranker needs a real rerank_model")
+        if self.cache_hmac_key is not None and len(self.cache_hmac_key.get_secret_value()) < 32:
+            raise ValueError("cache HMAC key must be at least 32 characters")
         if self.relay_database_url is not None:
             relay_user = urlsplit(self.relay_database_url.get_secret_value()).username
             others = {urlsplit(self.database_url.get_secret_value()).username}
@@ -232,6 +298,12 @@ class Settings(BaseSettings):
                 raise ValueError("production storage endpoint must use https")
             if self.clamav_host is None:
                 raise ValueError("production requires a ClamAV scanner")
+            if self.embedding_backend is EmbeddingBackend.MOCK:
+                raise ValueError("mock embeddings are forbidden in production")
+            if self.rerank_backend is RerankBackend.MOCK:
+                raise ValueError("mock rerank is forbidden in production")
+            if self.cache_hmac_key is None:
+                raise ValueError("production requires a cache HMAC key")
             if self.log_level is LogLevel.DEBUG:
                 raise ValueError("DEBUG logging is forbidden in production")
             for url in (cache, broker):
