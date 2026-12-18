@@ -5,13 +5,27 @@ export
 
 SHELL := /bin/bash
 COMPOSE := docker compose --project-directory . -f infra/compose.yaml --env-file .env
+
+# PHIMAI_DB=external (set in .env) runs the stack and host-side tools against a hosted PostgreSQL
+# (a Supabase development project, ADR 0003) instead of the local container. See
+# docs/runbooks/supabase.md. Host-side tools then use the same URLs as the containers.
+PHIMAI_DB ?= local
+ifeq ($(PHIMAI_DB),external)
+COMPOSE += -f infra/compose.external-db.yaml
+PHIMAI_DATABASE_URL := $(PHIMAI_EXTERNAL_DATABASE_URL)
+PHIMAI_MIGRATION_DATABASE_URL := $(PHIMAI_EXTERNAL_MIGRATION_DATABASE_URL)
+PHIMAI_RELAY_DATABASE_URL := $(PHIMAI_EXTERNAL_RELAY_DATABASE_URL)
+PGSSLROOTCERT := $(CURDIR)/infra/.data/supabase/ca.crt
+else ifneq ($(PHIMAI_DB),local)
+$(error PHIMAI_DB must be local or external)
+endif
 PY_SRC := packages/backend/src apps/api/src apps/worker/src apps/embedder/src migrations scripts
 PY_TESTS := conftest.py packages/backend/tests apps/api/tests apps/worker/tests apps/embedder/tests tests/e2e
 
 .DEFAULT_GOAL := help
 .PHONY: help env bootstrap up down down-volumes ps logs migrate downgrade lint format typecheck \
         test test-unit test-integration test-e2e contracts contracts-check security models \
-        eval-retrieval ci
+        eval-retrieval db-check-external db-roles-external migrate-external ci
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  %-18s %s\n",$$1,$$2}'
@@ -38,11 +52,28 @@ ps: ## Show stack status
 logs: ## Follow stack logs
 	$(COMPOSE) logs -f --tail=100
 
-migrate: ## Apply migrations and provision the local runtime DB role (host-side)
+migrate: ## Apply migrations and provision the local runtime DB role (host-side, local DB only)
+	@test "$(PHIMAI_DB)" = "local" || { echo "PHIMAI_DB=external: use make migrate-external"; exit 1; }
 	uv run alembic upgrade head
 	uv run python -m phimai.persistence.provision_runtime_role
 
-downgrade: ## Roll back one migration on the local database (host-side)
+db-check-external: ## Probe the hosted database with its three roles (PHIMAI_DB=external)
+	@test "$(PHIMAI_DB)" = "external" || { echo "set PHIMAI_DB=external in .env first"; exit 1; }
+	uv run python scripts/check_external_db.py probe
+
+db-roles-external: ## Create the hosted login roles (SCRAM, no plaintext): CONFIRM=<project ref>
+	@test "$(PHIMAI_DB)" = "external" || { echo "set PHIMAI_DB=external in .env first"; exit 1; }
+	@test -n "$(CONFIRM)" || { echo "name the project: make db-roles-external CONFIRM=<project ref>"; exit 1; }
+	uv run python scripts/check_external_db.py roles "$(CONFIRM)"
+
+migrate-external: ## Migrate the hosted database: make migrate-external CONFIRM=<project ref>
+	@test "$(PHIMAI_DB)" = "external" || { echo "set PHIMAI_DB=external in .env first"; exit 1; }
+	@test -n "$(CONFIRM)" || { echo "name the project: make migrate-external CONFIRM=<project ref>"; exit 1; }
+	uv run python scripts/check_external_db.py confirm "$(CONFIRM)"
+	uv run alembic upgrade head
+
+downgrade: ## Roll back one migration on the local database (host-side, local DB only)
+	@test "$(PHIMAI_DB)" = "local" || { echo "refusing to downgrade a hosted database"; exit 1; }
 	uv run alembic downgrade -1
 
 lint: ## Ruff lint + format check, ESLint

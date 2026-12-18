@@ -17,7 +17,9 @@ from phimai_api.main import create_app
 
 _PLACEHOLDER = Settings(
     env=Environment.LOCAL,
-    database_url=SecretStr("postgresql+psycopg://schema:schema@schema.invalid:5432/schema"),
+    database_url=SecretStr(
+        "postgresql+psycopg://schema:schema@schema.invalid:5432/schema?sslmode=verify-full"
+    ),
     redis_cache_url=SecretStr("redis://schema-cache.invalid:6379/0"),
     redis_broker_url=SecretStr("redis://schema-broker.invalid:6380/0"),
 )

@@ -68,9 +68,26 @@ def upgrade() -> None:
         $$;
         """
     )
+    # Re-assert the group role's attributes only if it pre-existed with other settings. Changing
+    # SUPERUSER, REPLICATION or BYPASSRLS needs a superuser even to turn them off, and a hosted
+    # owner (Supabase's postgres) is not one; a role just created above already has them off.
+    # A pre-existing role with elevated attributes still fails the migration there (fail closed).
     op.execute(
-        "ALTER ROLE phimai_system "
-        "NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+        """
+        DO $$
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM pg_roles WHERE rolname = 'phimai_system' AND (
+                    rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole
+                    OR rolreplication OR rolbypassrls
+                )
+            ) THEN
+                ALTER ROLE phimai_system
+                    NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+            END IF;
+        END
+        $$;
+        """
     )
     op.execute("GRANT USAGE ON SCHEMA public TO phimai_system")
 

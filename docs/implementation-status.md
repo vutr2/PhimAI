@@ -16,6 +16,50 @@ are deterministic mocks.
 
 ---
 
+## Infrastructure: hosted database support (2026-12-18, ADR 0003)
+
+The owner created a Supabase project, used as Postgres only. The repository can now run against
+a hosted **development** database.
+
+- **Runbook:** `docs/runbooks/supabase.md`.
+- **Migration 0007:** revokes the privileges that Supabase's documented default grants give
+  `anon`, `authenticated` and `service_role`. Without it, anyone holding the anon key could
+  have called our SECURITY DEFINER functions through the Data API. It does nothing locally.
+- **`test_database_privileges.py`** (2 tests):
+  - It audits every grant on our objects.
+  - It proves the revocation against Supabase-like grants in a rolled-back transaction. The
+    audit detects the hole before the revocation, and none remains after it.
+- **`PHIMAI_DB=external` mode** (`infra/compose.external-db.yaml`, Makefile):
+  - The local Postgres is not started. Containers and host-side tools use the same hosted URLs,
+    over the session pooler with `sslmode=verify-full`.
+  - `make up` only checks that the schema is at head.
+  - Explicit targets, which require the project ref: `migrate-external CONFIRM=<ref>`,
+    `db-roles-external CONFIRM=<ref>` (SCRAM verifiers, no plaintext password) and
+    `db-check-external`.
+- **Settings:** any non-local database URL must use TLS, in every environment.
+- **Run on the real project (2026-12-18).** The owner approved it as the development project.
+  It is in Tokyo; production must be a separate Singapore project.
+  - `migrate-external` reached revision 0007. `db-roles-external` created both login roles
+    (SCRAM).
+  - `db-check-external`: all three roles connect over the session pooler with TLS.
+  - `make up`: healthy on Supabase.
+  - Integration: 96 passed and 2 failed (test defects, fixed). The fixed files then passed:
+    17 passed, 1 skipped.
+  - E2E: 15 passed.
+  - Fixed on the way: migrations 0002 and 0004 failed as a non-superuser. This was reproduced
+    on a throwaway Postgres, fixed, and verified there before the real run.
+  - Details and measurements: ADR 0003.
+- **Verified locally:**
+  - unit tests;
+  - the privilege tests;
+  - the compose rendering of the external mode, with fake values;
+  - the `confirm` refusal of a wrong ref;
+  - `probe` against the local database;
+  - `roles` against the local database: SCRAM verifiers stored, login works, idempotent, test
+    roles removed.
+
+---
+
 ## P05: memory reader and secure cache (ADR 0012)
 
 **Acceptance (handouts §17):**

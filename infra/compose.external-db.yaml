@@ -1,0 +1,44 @@
+# External PostgreSQL (a Supabase development project, ADR 0003) instead of the local container.
+# The Makefile adds this file when .env sets PHIMAI_DB=external; see docs/runbooks/supabase.md.
+#
+# - The local postgres service is not started.
+# - `make up` never migrates the hosted database: the migrate service only checks that the
+#   schema is at head and fails otherwise. Migrations run explicitly: `make migrate-external`.
+# - Login roles on the hosted database are created by the owner in its SQL editor (ADR 0007);
+#   the local provisioning command is not run.
+# - TLS: the URLs carry sslmode=verify-full; libpq reads the CA from PGSSLROOTCERT, mounted
+#   read-only from infra/.data/supabase/ca.crt (git-ignored).
+
+x-external-db: &external-db
+  PHIMAI_DATABASE_URL: ${PHIMAI_EXTERNAL_DATABASE_URL:?PHIMAI_DB=external needs PHIMAI_EXTERNAL_DATABASE_URL}
+  PGSSLROOTCERT: /run/phimai/db-ca/ca.crt
+
+x-db-ca: &db-ca
+  - ./infra/.data/supabase:/run/phimai/db-ca:ro
+
+services:
+  postgres:
+    profiles: ["local-db"]  # not started
+
+  migrate:
+    command: ["alembic", "current", "--check-heads"]
+    environment:
+      <<: *external-db
+      PHIMAI_MIGRATION_DATABASE_URL: ${PHIMAI_EXTERNAL_MIGRATION_DATABASE_URL:?PHIMAI_DB=external needs PHIMAI_EXTERNAL_MIGRATION_DATABASE_URL}
+      PHIMAI_RELAY_DATABASE_URL: ${PHIMAI_EXTERNAL_RELAY_DATABASE_URL:?PHIMAI_DB=external needs PHIMAI_EXTERNAL_RELAY_DATABASE_URL}
+    volumes: *db-ca
+    depends_on: !reset {}
+
+  api:
+    environment: *external-db
+    volumes: *db-ca
+
+  worker:
+    environment: *external-db
+    volumes: *db-ca
+
+  relay:
+    environment:
+      <<: *external-db
+      PHIMAI_RELAY_DATABASE_URL: ${PHIMAI_EXTERNAL_RELAY_DATABASE_URL:?PHIMAI_DB=external needs PHIMAI_EXTERNAL_RELAY_DATABASE_URL}
+    volumes: *db-ca

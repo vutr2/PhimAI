@@ -59,6 +59,124 @@ provisioning, and record what you find here.
 - **Environments:** use separate Supabase projects for staging and production. Never connect a
   local machine with production credentials.
 
+## Findings and development setup (2026-12-18)
+
+The checklist above was checked against the Supabase documentation, read on 2026-12-18:
+connecting-to-postgres, roles, roles-superuser, securing-your-api, using-custom-schemas,
+extensions, pgvector, network-restrictions, ssl-enforcement, free-project-pausing and regions.
+**Nothing has been tested against a real project yet.** The owner created a project and
+connected its GitHub integration; this setup is for a **development** project.
+
+- **Default grants (confirmed in the docs, the main risk):**
+  - On existing projects, objects that `postgres` creates in `public` get every privilege
+    granted to `anon`, `authenticated` and `service_role`. Functions get EXECUTE.
+  - Our SECURITY DEFINER functions (user creation, outbox relay) were only protected by
+    `REVOKE ... FROM PUBLIC`, which does not remove grants made to a role by name.
+  - Supabase is changing this default to opt-in, but only for new objects; we do not rely on
+    the change.
+  - **Fix:** migration 0007 revokes everything on our tables, sequences, routines and the
+    schema from those roles, and removes the default privileges, per schema and global. It does
+    nothing where the roles do not exist.
+  - `test_database_privileges.py` audits every grant on our objects. It also proves the
+    migration against Supabase-like grants, in a transaction that is rolled back.
+  - Alembic runs all migrations in one transaction, so a fresh database never commits our
+    objects with those grants.
+- **Data API:** it is disabled in the dashboard ("Enable Data API" off). We still do not rely on
+  that.
+- **Connections:**
+  - The direct connection is IPv6 only on Free and Pro.
+  - The shared pooler is IPv4. In session mode (port 5432) it supports prepared statements,
+    `SET` and `LISTEN`; transaction mode (port 6543) does not support prepared statements.
+  - **Decision for development:** the stack and the tools use the session pooler. The user is
+    `<role>.<project ref>`, and URLs carry `sslmode=verify-full`, with the CA from the dashboard
+    in `PGSSLROOTCERT`.
+  - Settings now refuse any non-local database URL without `sslmode=require` or stricter, in
+    every environment.
+- **Roles:**
+  - `postgres` is not a superuser but can create login roles. The docs do not say whether it
+    has BYPASSRLS.
+  - Our design does not depend on that: the tables are not FORCE RLS, and `postgres` owns them,
+    so the SECURITY DEFINER functions see every row as the owner.
+  - Login roles for a development project are created by
+    `make db-roles-external CONFIRM=<ref>`. It runs as the owner and sends SCRAM verifiers
+    computed on the client, so no plaintext password reaches the server, its logs or the SQL
+    editor history.
+  - The local `provision_runtime_role` still refuses role names of the form `role.<ref>`.
+- **Migrations on a hosted database are never implicit.**
+  - With `PHIMAI_DB=external`, `make up` only checks that the schema is at head
+    (`alembic current --check-heads`); it does not start the local Postgres.
+  - `make migrate-external` requires `CONFIRM=<project ref>` matching the URL.
+  - `make migrate` and `make downgrade` refuse in this mode.
+- **GitHub integration:**
+  - The repository has no `supabase/` folder, and migrations are Alembic only. **"Deploy to
+    production" should be off**: otherwise Supabase would apply SQL on merge to `main`,
+    bypassing review.
+  - The integration also gives Supabase read access to the repository.
+- **pgvector:**
+  - The docs recommend the `extensions` schema, but our migration 0001 creates `vector`
+    unqualified, in `public`. That works. Supabase's advisor may warn about it.
+  - Whether to move it is decided before P12. The available version is reported by
+    `make db-check-external`; the docs state none.
+- **Free plan:** it pauses after 7 days with low activity. Singapore is `ap-southeast-1`. The
+  docs do not state whether network restrictions and SSL enforcement are available on Free.
+- **Runbook:** `docs/runbooks/supabase.md`.
+
+## Verified on the development project (2026-12-18)
+
+The owner approved using this project as the **development** project, and the stack now runs on
+it.
+
+- **Region: Tokyo (`ap-northeast-1`), not Singapore.** Supabase created the project there, and a
+  project's region cannot be changed.
+  - Measured from the owner's machine: about 80 ms per round trip to the Tokyo pooler, against
+    about 62 ms to Singapore (TCP handshake). The first connection takes 479 ms (TLS plus pooler
+    authentication).
+  - This is acceptable for development. **Production must be a separate project in Singapore**
+    (P12): a Singapore server querying a Tokyo database would cross regions on every query.
+- **Connections:**
+  - The pooler host is `aws-0-ap-northeast-1.pooler.supabase.com`, in session mode.
+  - The direct host is IPv6 only. The host machine can reach it, but Docker Desktop containers
+    cannot ("Network is unreachable"), so the stack uses the pooler.
+  - The wrong regional pooler answers `(ENOTFOUND) tenant/user ... not found`.
+  - TLS `verify-full` with the dashboard CA ("Supabase Root 2021 CA", valid to 2031) works on
+    the pooler and on the direct connection.
+- **Versions:** Postgres 17.12; pgvector 0.8.2 (the local image has 0.8.7). Our use, the
+  `vector` type and `<=>`, works on both.
+- **The `postgres` role** is not a superuser. It has CREATEROLE, BYPASSRLS and REPLICATION. The
+  app never logs in as it.
+- **Migrations needed a fix.**
+  - Migrations 0002 and 0004 re-asserted group-role attributes with `ALTER ROLE ... NOSUPERUSER
+    ... NOBYPASSRLS`. A non-superuser may not even name those attributes, so the migrations
+    would have failed.
+  - They now alter the role only if it pre-existed with elevated attributes. A pre-existing,
+    elevated role still fails the migration (fail closed).
+  - This was reproduced and verified on a throwaway Postgres with a non-superuser owner and
+    Supabase-like grants, before touching the project. Databases already migrated are not
+    affected.
+  - `db-roles-external` likewise names only LOGIN, NOCREATEDB, NOCREATEROLE and INHERIT when
+    updating a role. It refuses a role that has SUPERUSER, REPLICATION or BYPASSRLS.
+- **Objects Supabase adds:**
+  - `auth.users`: tests must qualify `public.users`.
+  - Default privileges for the API roles in the `storage` schema. That schema is not ours; we
+    create nothing in it.
+  - The `rls_auto_enable()` event trigger (`ensure_rls`). It enables RLS on new tables in
+    `public`, which ours already have.
+- **After migration 0007:**
+  - No Data API role holds any privilege on our tables or functions.
+  - Default privileges in `public` name only `postgres`.
+  - The privilege audit is clean on the project.
+- **Results on the project:**
+  - Integration: 96 passed and 2 failed. Both failures were test defects, since fixed (an
+    unqualified `users`, and an audit that covered Supabase's own schema and event trigger).
+    After the fix, those files passed: 17 passed, 1 skipped (the simulation skips where the API
+    roles exist).
+  - E2E: 15 passed.
+  - The integration suite takes 19 min 42 s against Tokyo, against 30 s locally; E2E takes 61 s
+    against 13 s. That is the cost of about 80 ms per round trip.
+- **Open:**
+  - Rotate the development database password: it was shared outside the password manager.
+  - Network restrictions wait for a fixed server IP (P12).
+
 ## Unverified assumptions (release blockers per handouts §1, §18)
 
 - Cloud credit amounts and eligibility; Supabase plan, price and pgvector version.

@@ -29,14 +29,15 @@ async def test_runtime_role_is_least_privileged(runtime: AsyncEngine) -> None:
                 text(
                     "SELECT r.rolsuper, r.rolbypassrls, r.rolcreaterole, r.rolcreatedb, "
                     "pg_get_userbyid(c.relowner) = current_user AS owns_users, "
-                    "has_table_privilege('users', 'INSERT') AS users_insert, "
-                    "has_table_privilege('users', 'UPDATE') AS users_update, "
-                    "has_table_privilege('users', 'DELETE') AS users_delete, "
-                    "has_table_privilege('audit_events', 'UPDATE') AS audit_update, "
-                    "has_table_privilege('audit_events', 'DELETE') AS audit_delete, "
+                    "has_table_privilege('public.users', 'INSERT') AS users_insert, "
+                    "has_table_privilege('public.users', 'UPDATE') AS users_update, "
+                    "has_table_privilege('public.users', 'DELETE') AS users_delete, "
+                    "has_table_privilege('public.audit_events', 'UPDATE') AS audit_update, "
+                    "has_table_privilege('public.audit_events', 'DELETE') AS audit_delete, "
                     "has_schema_privilege('public', 'CREATE') AS schema_create "
                     "FROM pg_roles r, pg_class c "
-                    "WHERE r.rolname = current_user AND c.relname = 'users'"
+                    # Qualified: a hosted database may have other "users" tables (auth.users).
+                    "WHERE r.rolname = current_user AND c.oid = CAST('public.users' AS regclass)"
                 )
             )
         ).one()

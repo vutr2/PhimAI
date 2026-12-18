@@ -256,3 +256,17 @@ def test_rerank_is_always_on_and_matches_the_embedder() -> None:
 def test_rerank_misconfiguration_fails_closed(overrides: dict[str, Any], message: str) -> None:
     with pytest.raises(ValidationError, match=message):
         make(**{**REAL_MODELS, **overrides})
+
+
+HOSTED = "postgresql+psycopg://{user}.abcdefghijklmnopqrst:pw@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres"
+
+
+@pytest.mark.parametrize("field", ["database_url", "migration_database_url", "relay_database_url"])
+def test_a_hosted_database_needs_tls_even_in_development(field: str) -> None:
+    user = {"database_url": "phimai_runtime", "migration_database_url": "postgres"}.get(
+        field, "phimai_relay"
+    )
+    with pytest.raises(ValidationError, match="non-local database URL must set sslmode"):
+        make(**{field: HOSTED.format(user=user)})
+    ok = make(**{field: HOSTED.format(user=user) + "?sslmode=verify-full"})
+    assert ok.env == "local"

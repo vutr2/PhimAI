@@ -32,6 +32,13 @@ deletes local data.
 Host ports are configurable in `.env` (`PHIMAI_HOST_PORT_*`). Postgres and Redis use 55432, 56379
 and 56380 to avoid clashing with locally installed services. Every port binds to 127.0.0.1.
 
+## Hosted database (optional, ADR 0003)
+
+To run against a Supabase development project (Postgres only) instead of the local container,
+follow [docs/runbooks/supabase.md](docs/runbooks/supabase.md): `PHIMAI_DB=external` in `.env`,
+then `make migrate-external CONFIRM=<ref>`, `make db-roles-external CONFIRM=<ref>`,
+`make db-check-external` and `make up`.
+
 ## Self-hosted embeddings (optional, ADR 0012)
 
 The default embedder and reranker are deterministic mocks. Rerank is always on; it must use

@@ -65,6 +65,8 @@ class LogLevel(StrEnum):
 _DB_SCHEMES = frozenset({"postgresql+psycopg"})
 _REDIS_SCHEMES = frozenset({"redis", "rediss"})
 _SECURE_DB_SSLMODES = frozenset({"require", "verify-ca", "verify-full"})
+# Hosts that never leave this machine: loopback, and the compose service name of the local DB.
+_LOCAL_DB_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "postgres"})
 _DESCOPE_PROJECT_ID = re.compile(r"^[A-Za-z0-9]{8,64}$")
 _BUCKET = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
 
@@ -243,6 +245,16 @@ class Settings(BaseSettings):
             owner_user = urlsplit(self.migration_database_url.get_secret_value()).username
             if runtime_user == owner_user:
                 raise ValueError("runtime and migration database roles must differ")
+        # A database reached over a network (a hosted Supabase project in development included)
+        # always needs TLS, in every environment (ADR 0003).
+        for db_url in (self.database_url, self.migration_database_url, self.relay_database_url):
+            if db_url is None:
+                continue
+            parts = urlsplit(db_url.get_secret_value())
+            if parts.hostname not in _LOCAL_DB_HOSTS and not _SECURE_DB_SSLMODES.intersection(
+                parse_qs(parts.query).get("sslmode", [])
+            ):
+                raise ValueError("a non-local database URL must set sslmode=require or stricter")
         if not 0 <= self.chunk_overlap_tokens < self.chunk_target_tokens <= self.chunk_max_tokens:
             raise ValueError("chunk tokens need 0 <= overlap < target <= max")
         uses_embedder = (
