@@ -9,6 +9,8 @@ from fastapi import Request
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from phimai.billing.factory import build_billing_service
+from phimai.billing.service import BillingService
 from phimai.caching.client import CacheCheck, create_cache_client
 from phimai.core.config import Settings
 from phimai.core.contracts import DependencyCheck
@@ -32,6 +34,7 @@ class AppContainer:
     providers: ProviderSet | None = None
     identity: IdentityService | None = None
     projects: ProjectService | None = None
+    billing: BillingService | None = None
     _engine: AsyncEngine | None = field(default=None, repr=False)
     _redis_clients: tuple[Redis, ...] = field(default=(), repr=False)
 
@@ -67,6 +70,7 @@ def build_container(settings: Settings) -> AppContainer:
         providers=providers,
         identity=identity,
         projects=ProjectService(engine, store, jobs),
+        billing=build_billing_service(settings, engine),
         _engine=engine,
         _redis_clients=(cache, broker),
     )

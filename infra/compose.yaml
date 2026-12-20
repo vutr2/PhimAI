@@ -31,6 +31,9 @@ x-backend-env: &backend-env
   PHIMAI_EMBEDDING_DIMENSIONS: ${PHIMAI_EMBEDDING_DIMENSIONS:-256}
   PHIMAI_RERANK_MODEL: ${PHIMAI_RERANK_MODEL:-mock-rerank-v1}
   PHIMAI_CACHE_HMAC_KEY: ${PHIMAI_CACHE_HMAC_KEY:?run make env}
+  # Billing (P06): mock payments locally; the secret signs mock callbacks.
+  PHIMAI_PAYMENT_MODE: ${PHIMAI_PAYMENT_MODE:-mock}
+  PHIMAI_PAYMENT_MOCK_SECRET: ${PHIMAI_PAYMENT_MOCK_SECRET:?run make env}
 
 x-hardening: &hardening
   read_only: true

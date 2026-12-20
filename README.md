@@ -1,7 +1,7 @@
 # PhimAI
 
 Vietnamese web-first SaaS for producing 30–60 second AI short films. **Status: local development,
-phases P00–P05 and the mock Studio UI (P10a); see the status file.** Everything runs locally with
+phases P00–P06 and the mock Studio UI (P10a); see the status file.** Everything runs locally with
 deterministic mock providers by default; no backend is deployed and no paid API is called.
 
 Authoritative documents: [handouts.md](handouts.md) (architecture and acceptance),
@@ -38,6 +38,14 @@ To run against a Supabase development project (Postgres only) instead of the loc
 follow [docs/runbooks/supabase.md](docs/runbooks/supabase.md): `PHIMAI_DB=external` in `.env`,
 then `make migrate-external CONFIRM=<ref>`, `make db-roles-external CONFIRM=<ref>`,
 `make db-check-external` and `make up`.
+
+## Credits and payments (ADR 0013)
+
+Top-ups use a signed **mock** payment provider locally (`PHIMAI_PAYMENT_MODE=mock`; refused in
+production). Packages: 50,000 / 100,000 / 200,000 VND for 500 / 1,000 / 2,000 credits. To try one
+with the test identity: create an order with `POST /v1/payments/orders` (an `Idempotency-Key`
+header is required), then `POST /v1/payments/mock/orders/{id}/pay` and `GET /v1/credits/balance`.
+Real payments (SePay) arrive in P11 with merchant approval.
 
 ## Self-hosted embeddings (optional, ADR 0012)
 

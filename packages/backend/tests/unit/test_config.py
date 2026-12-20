@@ -35,6 +35,7 @@ PRODUCTION: dict[str, Any] = {
     "rerank_backend": "local",
     "rerank_model": "bge-reranker-v2-m3@953dc6f6",
     "cache_hmac_key": "c" * 64,
+    "payment_mode": "disabled",
 }
 
 

@@ -42,6 +42,8 @@ _NAMESPACE_ROUTES: MappingProxyType[str, QueueName] = MappingProxyType(
         "media_audio": QueueName.MEDIA_AUDIO,
         "render": QueueName.RENDER,
         "maintenance": QueueName.MAINTENANCE,
+        # Payment reconciliation: off the media and render lanes (handouts §5).
+        "billing": QueueName.MAINTENANCE,
     }
 )
 

@@ -1,6 +1,8 @@
 """Outbox relay process (P03): ``python -m phimai_worker.relay``.
 
-Publishes committed outbox rows to the broker and reconciles stuck operations. Logs in with
+Publishes committed outbox rows to the broker and reconciles stuck operations. It also queues
+payment reconciliation for open orders (P06): a SQL function that creates durable operations,
+which the worker runs in each owner's RLS scope. Logs in with
 ``PHIMAI_RELAY_DATABASE_URL`` (a ``phimai_system`` member that can only call the relay functions),
 never with the application role. Stops cleanly on SIGTERM/SIGINT after the current batch. Writes a
 heartbeat file each loop; the container health check reads its age.
@@ -9,19 +11,21 @@ heartbeat file each loop; the container health check reads its age.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import signal
 import sys
 import tempfile
 from pathlib import Path
 
-from phimai.core.config import Settings, get_settings
+from phimai.core.config import PaymentMode, Settings, get_settings
 from phimai.core.errors import ConfigurationError
 from phimai.core.logging import configure_logging
 from phimai.execution.publisher import CeleryTaskPublisher
 from phimai.execution.relay import OutboxRelay, RelayConfig
 from phimai.observability.redaction import redact
-from phimai.persistence.database import create_system_db_engine
+from phimai.persistence import billing as billing_repo
+from phimai.persistence.database import DatabaseEngine, create_system_db_engine
 
 logger = logging.getLogger("phimai_worker.relay")
 
@@ -35,6 +39,31 @@ def relay_config(settings: Settings) -> RelayConfig:
         reconcile_interval_seconds=settings.relay_reconcile_interval_seconds,
         stale_dispatch_seconds=settings.relay_stale_dispatch_seconds,
     )
+
+
+PAYMENT_CHECK_BATCH = 100
+
+
+async def schedule_payment_checks(
+    engine: DatabaseEngine, settings: Settings, stop: asyncio.Event
+) -> None:
+    """Queue a reconcile operation for every due open order, until ``stop`` is set."""
+    if settings.payment_mode is PaymentMode.DISABLED:
+        return
+    while not stop.is_set():
+        try:
+            async with engine.begin() as conn:
+                queued = await billing_repo.schedule_payment_reconciliation(
+                    conn,
+                    after_seconds=settings.payment_reconcile_after_seconds,
+                    limit=PAYMENT_CHECK_BATCH,
+                )
+            if queued:
+                logger.info("payment checks queued", extra={"fields": {"queued": queued}})
+        except Exception:  # keep relaying; the database may recover
+            logger.exception("payment check scheduling failed")
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(stop.wait(), settings.relay_reconcile_interval_seconds)
 
 
 def _heartbeat() -> None:
@@ -52,9 +81,12 @@ async def _run(settings: Settings) -> None:
     for signum in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(signum, stop.set)
     logger.info("outbox relay started")
+    payments = asyncio.create_task(schedule_payment_checks(engine, settings, stop))
     try:
         await relay.run(stop, on_tick=_heartbeat)
     finally:
+        stop.set()
+        await payments
         publisher.close()
         await engine.dispose()
         logger.info("outbox relay stopped")

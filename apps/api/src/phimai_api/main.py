@@ -9,7 +9,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from phimai import __version__
-from phimai.core.config import Settings, get_settings
+from phimai.core.config import Environment, PaymentMode, Settings, get_settings
 from phimai.core.logging import configure_logging
 from phimai.observability.redaction import redact
 from phimai_api.dependencies import AppContainer, build_container
@@ -19,7 +19,7 @@ from phimai_api.middleware import (
     RequestContextMiddleware,
     SecurityHeadersMiddleware,
 )
-from phimai_api.routes import health, me, meta, projects
+from phimai_api.routes import credits, health, me, meta, payments, projects
 
 ContainerFactory = Callable[[Settings], AppContainer]
 
@@ -75,5 +75,13 @@ def create_app(
     v1.include_router(meta.router)
     v1.include_router(me.router)
     v1.include_router(projects.router)
+    v1.include_router(payments.router)
+    v1.include_router(credits.router)
+    # Local and test only: pay your own mock orders. Settings already refuse mock payments in
+    # production; this keeps the route out of every other environment as well.
+    if settings.env in {Environment.LOCAL, Environment.TEST} and (
+        settings.payment_mode is PaymentMode.MOCK
+    ):
+        v1.include_router(payments.mock_router)
     app.include_router(v1)
     return app

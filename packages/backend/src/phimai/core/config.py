@@ -11,6 +11,7 @@ from enum import StrEnum
 from functools import lru_cache
 from typing import Annotated, Any
 from urllib.parse import parse_qs, urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -53,6 +54,16 @@ class RerankBackend(StrEnum):
 
     MOCK = "mock"
     LOCAL = "local"
+
+
+class PaymentMode(StrEnum):
+    """``mock``: local signed mock payments (never in production). ``disabled``: no top-ups
+    (orders answer 503); the only production mode until P11. ``sepay``: the SePay gateway, not
+    implemented until P11 (merchant approval and verified official documentation)."""
+
+    MOCK = "mock"
+    DISABLED = "disabled"
+    SEPAY = "sepay"
 
 
 class LogLevel(StrEnum):
@@ -140,6 +151,16 @@ class Settings(BaseSettings):
     retrieval_token_budget: int = Field(default=4000, ge=200, le=32_000)
     retrieval_candidates: int = Field(default=30, ge=5, le=100)
     retrieval_cache_ttl_seconds: int = Field(default=900, ge=10, le=86_400)
+    # Billing (P06, ADR 0013). Caps and prices are owner decisions (2026-12-20).
+    payment_mode: PaymentMode = PaymentMode.MOCK
+    payment_mock_secret: SecretStr | None = None  # signs mock IPN callbacks (HMAC-SHA256)
+    order_ttl_seconds: int = Field(default=900, ge=60, le=86_400)
+    quote_ttl_seconds: int = Field(default=900, ge=60, le=86_400)
+    user_daily_credit_cap: int = Field(default=2000, ge=0, le=10_000_000)
+    # Provider cost, in USD micros, all users together. 0 refuses every paid provider call.
+    company_daily_cost_cap_micros: int = Field(default=0, ge=0, le=10**13)
+    billing_timezone: str = Field(default="Asia/Ho_Chi_Minh", min_length=1, max_length=64)
+    payment_reconcile_after_seconds: int = Field(default=120, ge=30, le=86_400)
 
     @field_validator(
         "descope_project_id",
@@ -150,6 +171,7 @@ class Settings(BaseSettings):
         "clamav_host",
         "embedder_url",
         "cache_hmac_key",
+        "payment_mock_secret",
         mode="before",
     )
     @classmethod
@@ -287,6 +309,15 @@ class Settings(BaseSettings):
             raise ValueError("the local reranker needs a real rerank_model")
         if self.cache_hmac_key is not None and len(self.cache_hmac_key.get_secret_value()) < 32:
             raise ValueError("cache HMAC key must be at least 32 characters")
+        if (
+            self.payment_mock_secret is not None
+            and len(self.payment_mock_secret.get_secret_value()) < 32
+        ):
+            raise ValueError("payment mock secret must be at least 32 characters")
+        try:
+            ZoneInfo(self.billing_timezone)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError("billing_timezone must be an IANA time zone") from None
         if self.relay_database_url is not None:
             relay_user = urlsplit(self.relay_database_url.get_secret_value()).username
             others = {urlsplit(self.database_url.get_secret_value()).username}
@@ -314,6 +345,8 @@ class Settings(BaseSettings):
                 raise ValueError("mock embeddings are forbidden in production")
             if self.rerank_backend is RerankBackend.MOCK:
                 raise ValueError("mock rerank is forbidden in production")
+            if self.payment_mode is PaymentMode.MOCK:
+                raise ValueError("mock payments are forbidden in production")
             if self.cache_hmac_key is None:
                 raise ValueError("production requires a cache HMAC key")
             if self.log_level is LogLevel.DEBUG:
@@ -324,6 +357,8 @@ class Settings(BaseSettings):
             query = parse_qs(urlsplit(self.database_url.get_secret_value()).query)
             if not _SECURE_DB_SSLMODES.intersection(query.get("sslmode", [])):
                 raise ValueError("production database URL must set sslmode=require or stricter")
+        if self.payment_mode is PaymentMode.SEPAY:
+            raise ValueError("SePay payments are not implemented yet (P11, merchant approval)")
         return self
 
     @property

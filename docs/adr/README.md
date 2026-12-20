@@ -17,6 +17,7 @@ owner confirmation, and any proposed deviation (which requires approval; see Age
 | [0010](0010-durable-jobs-outbox-relay.md) | Durable jobs, transactional outbox and relay (P03); Semgrep SQL policy | Accepted for development |
 | [0011](0011-memory-writer-and-ingestion.md) | Memory writer, chunking, embedding cache and versioned index (P04) | Accepted for development; embedding model decided by the owner (BGE-M3), implemented in 0012 |
 | [0012](0012-self-hosted-embedder-retrieval-and-secure-cache.md) | Self-hosted embedder, hybrid retrieval and secure cache (P05) | Accepted for development; rerank always on (owner, 2026-12-16); production isolation and sizing open |
+| [0013](0013-credits-payments-and-budget-gateway.md) | Credits, payments, quotes and the budget gateway (P06) | Accepted for development; operation prices wait for P08, SePay for P11 |
 
 Template: Context, Decision, Consequences, Open items. Number sequentially; never rewrite an
 accepted ADR's decision. Supersede it with a new ADR instead.

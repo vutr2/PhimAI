@@ -50,6 +50,9 @@ async def owner(settings: Settings, run_id: str) -> AsyncIterator[AsyncEngine]:
     engine = create_async_engine(settings.migration_database_url.get_secret_value())
     yield engine
     async with engine.begin() as conn:
+        # Billing records are append-only; erasing a test user's rows needs the purge setting
+        # (owner role only: the runtime role has no DELETE on them at all).
+        await conn.execute(text("SELECT set_config('phimai.ledger_purge', 'allow', true)"))
         await conn.execute(
             text(
                 "DELETE FROM audit_events WHERE user_id IN "

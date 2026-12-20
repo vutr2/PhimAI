@@ -16,7 +16,7 @@ const advance = (ms: number) => {
   now += ms;
 };
 
-async function topUp(packageId = "goi-1200") {
+async function topUp(packageId = "goi-200k") {
   const order = await store.createOrder(packageId);
   if (!order.ok) throw new Error("order failed");
   await store.simulateIpn(order.value.orderId, "paid");
@@ -141,7 +141,7 @@ describe("quote approval", () => {
 describe("payments", () => {
   it("credits a duplicate IPN only once and never on 'I transferred'", async () => {
     const before = (await store.getCreditBalance()).available;
-    const order = await store.createOrder("goi-500");
+    const order = await store.createOrder("goi-50k");
     if (!order.ok) throw new Error();
     const id = order.value.orderId;
     await store.markTransferred(id);
@@ -154,7 +154,7 @@ describe("payments", () => {
   });
 
   it("expires unpaid orders and rejects unknown packages", async () => {
-    const order = await store.createOrder("goi-500");
+    const order = await store.createOrder("goi-50k");
     if (!order.ok) throw new Error();
     advance(ORDER_TTL_MS + 1);
     expect((await store.getOrder(order.value.orderId))?.status).toBe("expired");

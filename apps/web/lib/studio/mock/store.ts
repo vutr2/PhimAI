@@ -121,10 +121,10 @@ interface LedgerEvent {
 }
 
 const PACKAGES: CreditPackage[] = [
-  { id: "goi-500", credits: 500, priceVnd: 49_000, highlight: false },
-  { id: "goi-1200", credits: 1_200, priceVnd: 99_000, highlight: true },
-  { id: "goi-3000", credits: 3_000, priceVnd: 229_000, highlight: false },
-  { id: "goi-7000", credits: 7_000, priceVnd: 499_000, highlight: false },
+  // Same packages as the server catalog (owner decision 2026-12-20; ADR 0013): 1 credit = 100 VND.
+  { id: "goi-50k", credits: 500, priceVnd: 50_000, highlight: false },
+  { id: "goi-100k", credits: 1_000, priceVnd: 100_000, highlight: true },
+  { id: "goi-200k", credits: 2_000, priceVnd: 200_000, highlight: false },
 ];
 
 function shortCode(seed: string): string {

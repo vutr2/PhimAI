@@ -19,6 +19,7 @@ TASK_MODULES = (
     "phimai_worker.tasks.maintenance",
     "phimai_worker.tasks.projects",
     "phimai_worker.tasks.memory",
+    "phimai_worker.tasks.billing",
 )
 
 

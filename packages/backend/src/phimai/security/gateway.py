@@ -1,9 +1,9 @@
 """Provider call gate: every model call is admitted here before it is made (handouts §5, §8).
 
-Embeddings and reranking are needed before the budget ledger exists (P06). Until then
 ``ZeroCostGate`` admits only zero-cost providers: the deterministic mock and the self-hosted
 models (ADR 0012). Everything else is refused, so no paid call can happen without budget
-admission. P06 replaces it with the reserving, metering gateway; callers do not change.
+admission. Metered calls (P07/P08) go through ``security.budget.BudgetGateway``, which reserves
+customer credits and provider cost before the call and settles it once (P06, ADR 0013).
 """
 
 from __future__ import annotations

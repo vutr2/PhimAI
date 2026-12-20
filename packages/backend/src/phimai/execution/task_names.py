@@ -11,3 +11,6 @@ from __future__ import annotations
 MEMORY_INGEST_DOCUMENT = "phimai.memory.ingest_document"
 # memory -> memory: index one context record (subject = context record ID).
 MEMORY_INDEX_CONTEXT = "phimai.memory.index_context"
+# relay schedule (SQL) -> billing: check one open payment order with its provider
+# (subject = payment order ID). Queued by phimai_schedule_payment_reconciliation (migration 0008).
+BILLING_RECONCILE_ORDER = "phimai.billing.reconcile_order"
