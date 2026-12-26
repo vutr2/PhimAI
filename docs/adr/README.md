@@ -18,6 +18,8 @@ owner confirmation, and any proposed deviation (which requires approval; see Age
 | [0011](0011-memory-writer-and-ingestion.md) | Memory writer, chunking, embedding cache and versioned index (P04) | Accepted for development; embedding model decided by the owner (BGE-M3), implemented in 0012 |
 | [0012](0012-self-hosted-embedder-retrieval-and-secure-cache.md) | Self-hosted embedder, hybrid retrieval and secure cache (P05) | Accepted for development; rerank always on (owner, 2026-12-16); production isolation and sizing open |
 | [0013](0013-credits-payments-and-budget-gateway.md) | Credits, payments, quotes and the budget gateway (P06) | Accepted for development; operation prices wait for P08, SePay for P11 |
+| [0014](0014-filmgraph-agents-and-checkpoints.md) | FilmGraph, runtime agents and LangGraph checkpoints (P07) | Accepted for development; real language model and moderation need owner approval |
+| [0015](0015-film-pricing-packages-and-gift-credits.md) | Film pricing per second, credit packages with bonus, expiring gift credits | Accepted for development; video cost and grant terms to verify before sales |
 
 Template: Context, Decision, Consequences, Open items. Number sequentially; never rewrite an
 accepted ADR's decision. Supersede it with a new ADR instead.

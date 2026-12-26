@@ -19,7 +19,7 @@ from phimai_api.middleware import (
     RequestContextMiddleware,
     SecurityHeadersMiddleware,
 )
-from phimai_api.routes import credits, health, me, meta, payments, projects
+from phimai_api.routes import credits, health, me, meta, payments, projects, runs
 
 ContainerFactory = Callable[[Settings], AppContainer]
 
@@ -77,6 +77,7 @@ def create_app(
     v1.include_router(projects.router)
     v1.include_router(payments.router)
     v1.include_router(credits.router)
+    v1.include_router(runs.router)
     # Local and test only: pay your own mock orders. Settings already refuse mock payments in
     # production; this keeps the route out of every other environment as well.
     if settings.env in {Environment.LOCAL, Environment.TEST} and (

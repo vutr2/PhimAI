@@ -41,8 +41,9 @@ def test_a_mock_top_up_end_to_end(users: tuple[dict[str, str], dict[str, str]]) 
         packages = client.get("/v1/payments/packages", headers=alice).json()
         assert [(p["id"], p["price_vnd"], p["credits"]) for p in packages["items"]] == [
             ("goi-50k", 50_000, 500),
-            ("goi-100k", 100_000, 1_000),
-            ("goi-200k", 200_000, 2_000),
+            ("goi-100k", 100_000, 1_100),
+            ("goi-200k", 200_000, 2_400),
+            ("goi-500k", 500_000, 6_500),
         ]
         body = {"package_id": "goi-50k"}
         assert client.post("/v1/payments/orders", json=body, headers=alice).status_code == 422
@@ -71,7 +72,13 @@ def test_a_mock_top_up_end_to_end(users: tuple[dict[str, str], dict[str, str]]) 
         assert paid.json()["status"] == "paid"
         assert paid.json()["checkout"] is None
         balance = client.get("/v1/credits/balance", headers=alice).json()
-        assert balance == {"balance": 500, "held": 0, "available": 500}
+        assert balance == {
+            "balance": 500,
+            "held": 0,
+            "available": 500,
+            "promo": 0,
+            "promo_expires_at": None,
+        }
         ledger = client.get("/v1/credits/ledger", headers=alice).json()["items"]
         assert [(e["kind"], e["available_delta"]) for e in ledger] == [("topup", 500)]
         assert client.get("/v1/credits/balance", headers=bob).json()["balance"] == 0

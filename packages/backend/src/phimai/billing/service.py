@@ -47,12 +47,20 @@ from phimai.core.errors import (
     InvalidStateError,
     NotFoundError,
     PaymentsUnavailableError,
+    PromoUnavailableError,
     QuoteChangedError,
     QuoteExpiredError,
     RateLimitedError,
 )
 from phimai.persistence import billing as repo
-from phimai.persistence.billing import HoldRow, LedgerRow, OrderRow, QuoteRow, ReservationRow
+from phimai.persistence.billing import (
+    HoldRow,
+    LedgerRow,
+    OrderRow,
+    PromoGrantResult,
+    QuoteRow,
+    ReservationRow,
+)
 from phimai.persistence.database import DatabaseEngine, DbConnection
 from phimai.persistence.rls import user_scope
 
@@ -79,6 +87,8 @@ class PaymentOutcome(StrEnum):
     UNMATCHED = "unmatched"
 
 
+WELCOME_CAMPAIGN = "welcome"  # seeded by migration 0010: 800 credits, 90 days
+
 CREDITING = frozenset({PaymentOutcome.CREDITED, PaymentOutcome.LATE_CREDITED})
 
 
@@ -86,6 +96,8 @@ CREDITING = frozenset({PaymentOutcome.CREDITED, PaymentOutcome.LATE_CREDITED})
 class Balance:
     balance: int
     held: int
+    promo: int = 0  # unspent gift credits included in balance; they are spent first
+    promo_expires_at: datetime | None = None
 
     @property
     def available(self) -> int:
@@ -157,7 +169,26 @@ class BillingService:
     async def balance(self, owner_id: UUID) -> Balance:
         async with user_scope(self._engine, owner_id) as conn:
             balance, held = await repo.get_account(conn)
-        return Balance(balance, held)
+            promo = await repo.promo_summary(conn)
+        return Balance(balance, held, min(promo.remaining, balance), promo.next_expiry)
+
+    # ---- promotional credits (ADR 0015) -------------------------------------------------------
+
+    async def claim_promo(
+        self, owner_id: UUID, campaign: str = WELCOME_CAMPAIGN
+    ) -> PromoGrantResult:
+        """Grant a campaign's credits once per user. Claiming again returns the same grant."""
+        async with user_scope(self._engine, owner_id) as conn:
+            result = await repo.promo_grant(conn, campaign)
+        if result.outcome == "unknown":
+            raise NotFoundError("unknown promotion")
+        if result.outcome in {"inactive", "budget_exhausted"}:
+            raise PromoUnavailableError(result.outcome)
+        return result
+
+    async def expire_promos(self, owner_id: UUID) -> int:
+        async with user_scope(self._engine, owner_id) as conn:
+            return await repo.promo_expire_own(conn)
 
     async def ledger(self, owner_id: UUID, limit: int = 50) -> list[LedgerRow]:
         async with user_scope(self._engine, owner_id) as conn:
@@ -385,6 +416,20 @@ class BillingService:
             total=priced.total,
             expires_at=self._clock() + self._policy.quote_ttl,
         )
+
+    async def quote(self, owner_id: UUID, quote_id: UUID) -> QuoteRow:
+        async with user_scope(self._engine, owner_id) as conn:
+            found = await repo.get_quote(conn, quote_id)
+        if found is None:
+            raise NotFoundError("quote not visible")
+        return found
+
+    async def hold(self, owner_id: UUID, hold_id: UUID) -> HoldRow:
+        async with user_scope(self._engine, owner_id) as conn:
+            found = await repo.get_hold(conn, hold_id)
+        if found is None:
+            raise NotFoundError("hold not visible")
+        return found
 
     async def approve_quote(
         self,

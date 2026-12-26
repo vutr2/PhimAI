@@ -37,7 +37,10 @@ export function PackagePicker({
                 </Chip>
               )}
               <span className={studio.packageCredits}>{formatNumber(pkg.credits)}</span>
-              <span className={studio.caption}>credit</span>
+              <span className={studio.caption}>
+                credit
+                {pkg.bonusCredits > 0 && ` · tặng thêm ${formatNumber(pkg.bonusCredits)}`}
+              </span>
               <span className={studio.packagePrice}>{formatVnd(pkg.priceVnd)}</span>
               <form action={action}>
                 <input type="hidden" name="packageId" value={pkg.id} />

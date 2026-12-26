@@ -37,33 +37,47 @@ BASE: dict[str, Any] = {
 }
 
 
-# ---- catalog (owner decisions 2026-12-20) ----------------------------------------------------
+# ---- catalog (owner decisions 2026-12-20 and 2026-12-25, ADR 0015) ---------------------------
 
 
 def test_packages_are_the_owner_decided_ones_at_100_vnd_per_credit() -> None:
-    assert [(p.id, p.price_vnd, p.credits) for p in catalog.PACKAGES] == [
-        ("goi-50k", 50_000, 500),
-        ("goi-100k", 100_000, 1_000),
-        ("goi-200k", 200_000, 2_000),
+    assert [(p.id, p.price_vnd, p.credits, p.bonus_credits) for p in catalog.PACKAGES] == [
+        ("goi-50k", 50_000, 500, 0),
+        ("goi-100k", 100_000, 1_100, 100),
+        ("goi-200k", 200_000, 2_400, 400),
+        ("goi-500k", 500_000, 6_500, 1_500),
     ]
-    assert all(p.price_vnd == p.credits * catalog.VND_PER_CREDIT for p in catalog.PACKAGES)
-    assert catalog.package("goi-100k").credits == 1_000
+    for p in catalog.PACKAGES:  # the paid part is exactly 100 VND a credit
+        assert p.price_vnd == (p.credits - p.bonus_credits) * catalog.VND_PER_CREDIT
+    assert [p.id for p in catalog.PACKAGES if p.highlight] == ["goi-200k"]
+    assert catalog.package("goi-500k").credits == 6_500
     with pytest.raises(NotFoundError):
         catalog.package("goi-1-dong")
 
 
-def test_quotes_are_priced_from_the_versioned_catalog() -> None:
+def test_production_is_priced_per_second_of_film() -> None:
     pre = catalog.price_preproduction()
     assert (pre.kind, pre.total, pre.retry_reserve) == ("preproduction", 40, 0)
-    production = catalog.price_production(scenes=5, characters=2)
-    assert sum(line.credits for line in production.lines) == 5 * 40 + 5 * 60 + 2 * 60 + 60 + 80
-    assert production.retry_reserve == 70  # 10% of 760, down to a multiple of 10
-    assert production.total == 830
-    assert production.pricing_version == catalog.PRICING_VERSION
-    with pytest.raises(ValueError, match="scenes"):
-        catalog.price_production(scenes=0, characters=1)
+    voiced = catalog.price_production(seconds=60, scenes=6, voice=True)
+    assert sum(line.credits for line in voiced.lines) == 60 * 50  # at most 50 credits a second
+    assert voiced.retry_reserve == 300  # held for bounded retries, released when unused
+    assert voiced.total == 3_300
+    assert voiced.pricing_version == catalog.PRICING_VERSION
+    silent = catalog.price_production(seconds=30, scenes=3, voice=False)
+    assert "voice" not in {line.key for line in silent.lines}
+    assert sum(line.credits for line in silent.lines) == 30 * 47
+    with pytest.raises(ValueError, match="seconds"):
+        catalog.price_production(seconds=0, scenes=1, voice=True)
+    with pytest.raises(ValueError, match="seconds"):
+        catalog.price_production(seconds=30, scenes=0, voice=True)
     with pytest.raises(NotFoundError):
-        catalog.price_production(scenes=1, characters=1, version="1999.01")
+        catalog.price_production(seconds=30, scenes=3, voice=True, version="1999.01")
+
+
+def test_a_60_second_film_fits_the_largest_package_and_the_daily_cap() -> None:
+    hold = catalog.price_production(seconds=60, scenes=6, voice=True).total
+    assert hold + catalog.price_preproduction().total <= catalog.package("goi-500k").credits
+    assert hold <= Settings(**BASE).user_daily_credit_cap
 
 
 @pytest.mark.parametrize(("subtotal", "reserve"), [(0, 0), (99, 0), (100, 10), (759, 70)])
@@ -215,7 +229,7 @@ def test_payment_settings_fail_closed() -> None:
         Settings(**BASE, payment_mock_secret=SecretStr("short"))
     with pytest.raises(ValidationError, match="IANA"):
         Settings(**BASE, billing_timezone="Mars/Olympus")
-    assert Settings(**BASE).user_daily_credit_cap == 2000
+    assert Settings(**BASE).user_daily_credit_cap == 7000
     assert Settings(**BASE).company_daily_cost_cap_micros == 0  # no paid spend by default
 
 

@@ -51,7 +51,8 @@ IdempotencyKey = Annotated[
 
 class PackageOut(StrictModel):
     id: str
-    credits: int
+    credits: int  # bonus included
+    bonus_credits: int
     price_vnd: int
     highlight: bool
 
@@ -128,7 +129,13 @@ async def list_packages(principal: CurrentPrincipal) -> PackageList:
         pricing_version=catalog.PRICING_VERSION,
         vnd_per_credit=catalog.VND_PER_CREDIT,
         items=[
-            PackageOut(id=p.id, credits=p.credits, price_vnd=p.price_vnd, highlight=p.highlight)
+            PackageOut(
+                id=p.id,
+                credits=p.credits,
+                bonus_credits=p.bonus_credits,
+                price_vnd=p.price_vnd,
+                highlight=p.highlight,
+            )
             for p in catalog.PACKAGES
         ],
     )

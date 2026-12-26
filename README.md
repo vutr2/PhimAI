@@ -1,7 +1,7 @@
 # PhimAI
 
 Vietnamese web-first SaaS for producing 30–60 second AI short films. **Status: local development,
-phases P00–P06 and the mock Studio UI (P10a); see the status file.** Everything runs locally with
+phases P00–P07 and the mock Studio UI (P10a); see the status file.** Everything runs locally with
 deterministic mock providers by default; no backend is deployed and no paid API is called.
 
 Authoritative documents: [handouts.md](handouts.md) (architecture and acceptance),

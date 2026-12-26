@@ -1,7 +1,8 @@
 """Outbox relay process (P03): ``python -m phimai_worker.relay``.
 
 Publishes committed outbox rows to the broker and reconciles stuck operations. It also queues
-payment reconciliation for open orders (P06): a SQL function that creates durable operations,
+payment reconciliation for open orders (P06) and the expiry of gift credits (ADR 0015): SQL
+functions that create durable operations,
 which the worker runs in each owner's RLS scope. Logs in with
 ``PHIMAI_RELAY_DATABASE_URL`` (a ``phimai_system`` member that can only call the relay functions),
 never with the application role. Stops cleanly on SIGTERM/SIGINT after the current batch. Writes a
@@ -44,24 +45,37 @@ def relay_config(settings: Settings) -> RelayConfig:
 PAYMENT_CHECK_BATCH = 100
 
 
+PROMO_EXPIRY_BATCH = 100
+PROMO_EXPIRY_RECHECK_SECONDS = 3600  # a held part can expire only after its hold closes
+
+
 async def schedule_payment_checks(
     engine: DatabaseEngine, settings: Settings, stop: asyncio.Event
 ) -> None:
-    """Queue a reconcile operation for every due open order, until ``stop`` is set."""
-    if settings.payment_mode is PaymentMode.DISABLED:
-        return
+    """Until ``stop`` is set, queue a reconcile operation for every due open order (when
+    payments are enabled) and an expiry operation for every user with expired gift credits."""
     while not stop.is_set():
+        if settings.payment_mode is not PaymentMode.DISABLED:
+            try:
+                async with engine.begin() as conn:
+                    queued = await billing_repo.schedule_payment_reconciliation(
+                        conn,
+                        after_seconds=settings.payment_reconcile_after_seconds,
+                        limit=PAYMENT_CHECK_BATCH,
+                    )
+                if queued:
+                    logger.info("payment checks queued", extra={"fields": {"queued": queued}})
+            except Exception:  # keep relaying; the database may recover
+                logger.exception("payment check scheduling failed")
         try:
             async with engine.begin() as conn:
-                queued = await billing_repo.schedule_payment_reconciliation(
-                    conn,
-                    after_seconds=settings.payment_reconcile_after_seconds,
-                    limit=PAYMENT_CHECK_BATCH,
+                expiring = await billing_repo.schedule_promo_expiry(
+                    conn, after_seconds=PROMO_EXPIRY_RECHECK_SECONDS, limit=PROMO_EXPIRY_BATCH
                 )
-            if queued:
-                logger.info("payment checks queued", extra={"fields": {"queued": queued}})
+            if expiring:
+                logger.info("gift expiry queued", extra={"fields": {"queued": expiring}})
         except Exception:  # keep relaying; the database may recover
-            logger.exception("payment check scheduling failed")
+            logger.exception("gift expiry scheduling failed")
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(stop.wait(), settings.relay_reconcile_interval_seconds)
 

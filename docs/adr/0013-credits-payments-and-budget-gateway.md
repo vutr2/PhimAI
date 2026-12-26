@@ -1,7 +1,8 @@
 # ADR 0013: Credits, payments, quotes and the budget gateway (P06)
 
-- Status: Accepted for development. Prices of operations are placeholders until P08. Real
-  payments (SePay) wait for P11 and merchant approval.
+- Status: Accepted for development. Real payments (SePay) wait for P11 and merchant approval.
+  **Partly superseded by ADR 0015 (2026-12-25):** packages with bonus credits, per-second film
+  prices, a daily cap of 7,000 credits, and expiring gift credits.
 - Date: 2026-12-20
 - Phase: P06 (handouts §5, §16 and §17; skills S08)
 

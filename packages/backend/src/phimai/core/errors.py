@@ -33,6 +33,7 @@ class ErrorCode(StrEnum):
     IDEMPOTENCY_CONFLICT = "idempotency_conflict"
     PAYMENTS_UNAVAILABLE = "payments_unavailable"
     INVALID_SIGNATURE = "invalid_signature"
+    PROMO_UNAVAILABLE = "promo_unavailable"
 
 
 class PhimAIError(Exception):
@@ -163,6 +164,13 @@ class QuoteChangedError(ConflictError):
 class InvalidStateError(ConflictError):
     code = ErrorCode.INVALID_STATE
     safe_message = "This action is not allowed in the current state."
+
+
+class PromoUnavailableError(ConflictError):
+    """The promotion is closed or its budget is spent (ADR 0015)."""
+
+    code = ErrorCode.PROMO_UNAVAILABLE
+    safe_message = "This promotion is no longer available."
 
 
 class IdempotencyConflictError(ConflictError):

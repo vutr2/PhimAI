@@ -113,6 +113,25 @@ async def test_only_our_roles_hold_privileges_on_our_objects(owner: AsyncEngine)
         assert await violations(conn) == []
 
 
+# Tables the application role can read that would behave differently on Supabase, which turns
+# RLS on for every new table in public (its rls_auto_enable event trigger): with RLS on and no
+# policy, the role would silently see nothing. Every such table must state its RLS and policy.
+RLS_GAPS = text(
+    "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') "
+    "AND has_table_privilege('phimai_app', c.oid, 'SELECT') "
+    "AND (NOT c.relrowsecurity "
+    "OR NOT EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid)) ORDER BY 1"
+)
+
+
+async def test_every_table_the_application_role_reads_has_rls_and_a_policy(
+    owner: AsyncEngine,
+) -> None:
+    async with owner.connect() as conn:
+        assert list(await conn.scalars(RLS_GAPS)) == []
+
+
 async def test_hosted_api_roles_lose_every_privilege(owner: AsyncEngine) -> None:
     async with owner.connect() as conn:
         existing = set(

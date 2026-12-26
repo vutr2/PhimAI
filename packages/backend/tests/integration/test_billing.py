@@ -98,7 +98,7 @@ async def new_project(runtime: AsyncEngine, user: UUID) -> UUID:
 
 
 async def quote(billing: BillingService, user: UUID, project: UUID) -> QuoteRow:
-    priced = catalog.price_production(scenes=2, characters=1)  # 400 + 40 reserve = 440
+    priced = catalog.price_production(seconds=8, scenes=2, voice=True)  # 400 + 40 = 440
     return await billing.issue_quote(user, project, priced, plan_version=1)
 
 
@@ -171,7 +171,7 @@ async def test_concurrent_duplicate_callbacks_credit_once(
     paid = await billing.get_order(alice, order.id)
     assert paid.status == "paid"
     assert paid.paid_at is not None
-    assert (await billing.balance(alice)).balance == 1000
+    assert (await billing.balance(alice)).balance == 1100  # goi-100k: 1,000 + 100 bonus
     assert [entry.kind for entry in await billing.ledger(alice)] == ["topup"]
     assert await outcomes(owner, order.id) == ["credited"]
     await assert_balance_matches_ledger(runtime, alice)
@@ -193,7 +193,7 @@ async def test_a_second_payment_for_a_paid_order_is_kept_for_review(
         transaction_id=f"MOCK-SECOND-{uuid4().hex[:10]}",
     )
     await billing.handle_callback("mock", headers, body)
-    assert (await billing.balance(alice)).balance == 1000
+    assert (await billing.balance(alice)).balance == 1100  # goi-100k: 1,000 + 100 bonus
     assert await outcomes(owner, order.id) == ["credited", "order_not_payable"]
 
 
@@ -290,7 +290,7 @@ async def test_reconciliation_credits_a_payment_whose_callback_was_lost(
     )
     assert await billing.reconcile_order(alice, order.id) == "credited"
     assert await billing.reconcile_order(alice, order.id) == "closed"
-    assert (await billing.balance(alice)).balance == 2000
+    assert (await billing.balance(alice)).balance == 2400  # goi-200k: 2,000 + 400 bonus
 
 
 async def test_billing_is_isolated_per_user(
@@ -335,7 +335,7 @@ async def test_ledger_is_append_only_and_matches_the_balance(
             await conn.execute(
                 text("UPDATE credit_ledger SET note = 'x' WHERE owner_id = :u"), {"u": alice}
             )
-    assert (await billing.balance(alice)).balance == 1000
+    assert (await billing.balance(alice)).balance == 1100  # goi-100k: 1,000 + 100 bonus
 
 
 # ---- quotes and holds ------------------------------------------------------------------------
@@ -359,7 +359,7 @@ async def test_concurrent_approvals_cannot_overspend(
     refused = [r for r in results if isinstance(r, InsufficientCreditError)]
     assert (len(approved), len(refused)) == (2, 3)
     balance = await billing.balance(alice)
-    assert (balance.balance, balance.held, balance.available) == (1000, 880, 120)
+    assert (balance.balance, balance.held, balance.available) == (1100, 880, 220)
     await assert_balance_matches_ledger(runtime, alice)
 
 
@@ -496,7 +496,7 @@ async def test_calls_settle_once_and_the_unused_hold_is_released(
     closed = await billing.close_hold(alice, hold.id)
     assert (closed.status, closed.charged, closed.released) == ("closed", 80, 360)
     balance = await billing.balance(alice)
-    assert (balance.balance, balance.held) == (920, 0)
+    assert (balance.balance, balance.held) == (1020, 0)  # 1,100 - 80 charged
     assert [e.kind for e in await billing.ledger(alice)] == ["release", "charge", "hold", "topup"]
     async with owner.connect() as conn:
         usage = await conn.scalar(

@@ -414,6 +414,60 @@ async def schedule_payment_reconciliation(
     return int(value or 0)
 
 
+# ---- promotional credits (migration 0010, ADR 0015) -----------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class PromoGrantResult:
+    outcome: str  # granted, duplicate, inactive, budget_exhausted, unknown
+    grant_id: UUID | None
+    credits: int
+    expires_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class PromoSummary:
+    remaining: int  # unspent promotional credits that have not expired
+    next_expiry: datetime | None
+
+
+async def promo_grant(conn: AsyncConnection, campaign: str) -> PromoGrantResult:
+    """Grant the current user a campaign's credits once, within the campaign budget."""
+    row = (
+        await conn.execute(
+            text("SELECT outcome, grant_id, credits, expires_at FROM phimai_promo_grant(:c)"),
+            {"c": campaign},
+        )
+    ).one()
+    return PromoGrantResult(row.outcome, row.grant_id, int(row.credits), row.expires_at)
+
+
+async def promo_expire_own(conn: AsyncConnection) -> int:
+    """Remove the current user's expired, unspent promotional credits (as much as is free)."""
+    return int(await conn.scalar(text("SELECT phimai_promo_expire_own()")) or 0)
+
+
+async def promo_summary(conn: AsyncConnection) -> PromoSummary:
+    row = (
+        await conn.execute(
+            text(
+                "SELECT coalesce(sum(remaining), 0) AS remaining, min(expires_at) AS next_expiry "
+                "FROM promo_grants WHERE remaining > 0 AND expires_at > now()"
+            )
+        )
+    ).one()
+    return PromoSummary(int(row.remaining), row.next_expiry)
+
+
+async def schedule_promo_expiry(conn: AsyncConnection, *, after_seconds: int, limit: int) -> int:
+    """Relay connection (phimai_system): queue expiry operations for users with expired gifts."""
+    value = await conn.scalar(
+        text("SELECT phimai_schedule_promo_expiry(:after, :limit)"),
+        {"after": after_seconds, "limit": limit},
+    )
+    return int(value or 0)
+
+
 # ---- idempotency keys ----------------------------------------------------------------------
 
 
@@ -499,6 +553,20 @@ async def insert_quote(
         )
     ).one()
     return QuoteRow(**row._mapping)
+
+
+async def get_quote(conn: AsyncConnection, quote_id: UUID) -> QuoteRow | None:
+    row = (
+        await conn.execute(
+            text(
+                "SELECT id, owner_id, project_id, kind, plan_version, pricing_version, lines, "
+                "retry_reserve, total, status, issued_at, expires_at, approved_at "
+                "FROM credit_quotes WHERE id = :id"
+            ),
+            {"id": quote_id},
+        )
+    ).one_or_none()
+    return QuoteRow(**row._mapping) if row is not None else None
 
 
 async def get_quote_for_update(conn: AsyncConnection, quote_id: UUID) -> QuoteRow | None:

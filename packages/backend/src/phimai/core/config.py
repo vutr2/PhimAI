@@ -156,7 +156,7 @@ class Settings(BaseSettings):
     payment_mock_secret: SecretStr | None = None  # signs mock IPN callbacks (HMAC-SHA256)
     order_ttl_seconds: int = Field(default=900, ge=60, le=86_400)
     quote_ttl_seconds: int = Field(default=900, ge=60, le=86_400)
-    user_daily_credit_cap: int = Field(default=2000, ge=0, le=10_000_000)
+    user_daily_credit_cap: int = Field(default=7000, ge=0, le=10_000_000)
     # Provider cost, in USD micros, all users together. 0 refuses every paid provider call.
     company_daily_cost_cap_micros: int = Field(default=0, ge=0, le=10**13)
     billing_timezone: str = Field(default="Asia/Ho_Chi_Minh", min_length=1, max_length=64)

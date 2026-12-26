@@ -197,7 +197,9 @@ export interface LedgerEntry {
 
 export interface CreditPackage {
   id: string;
+  /** Credited on payment, bonus included. */
   credits: number;
+  bonusCredits: number;
   priceVnd: number;
   highlight: boolean;
 }

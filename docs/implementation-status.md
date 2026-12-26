@@ -10,10 +10,255 @@
 | P04 Memory writer + ingestion | **PASS** (local); embedding model decided in P05 (BGE-M3, ADR 0012) | 2026-12-15 | Below; ADR 0011 |
 | P05 Memory reader + secure cache | **PASS** (local); rerank always on (owner, 2026-12-16); self-hosted BGE-M3 optional (mock stays default); production isolation and sizing open | 2026-12-16 | Below; ADR 0012 |
 | P06 Ledger + quote + budget gateway, mock payments | **PASS** (local); operation prices placeholder until P08; SePay at P11 | 2026-12-20 | Below; ADR 0013 |
-| P10b, P07–P09, P11–P13 | Not started | — | Order changed by owner on 2026-12-09: UI first (ADR 0005) |
+| P07 FilmGraph: Director, Producer, Verifier | **PASS** (local, mock planning model); a real language model and moderation need owner approval | 2026-12-20 | Below; ADR 0014 |
+| Pricing + gift credits (changes P06) | **PASS** (local); video cost and grant terms unverified | 2026-12-26 | Below; ADR 0015 |
+| P10b, P08, P09, P11–P13 | Not started | — | Order changed by owner on 2026-12-09: UI first (ADR 0005) |
 
 The owner deployed the mock web demo (P10a) to Vercel on their own account (2026-12-11, `PHIMAI_ENV=test`, sample data). No backend is deployed; the API runs only in the local compose stack. No paid API or payment provider has been used. All providers
 are deterministic mocks.
+
+---
+
+## Pricing, packages and gift credits (ADR 0015, changes P06)
+
+**Owner decisions (2026-12-25):**
+
+- ElevenLabs is the real provider.
+- The ElevenLabs grant of 30 million credits expires within a year.
+- The per-film price was left to engineering.
+
+**Decided (ADR 0015):**
+
+| Item | Decision |
+|---|---|
+| Production price | 50 credits a second of film (47 without voice), plus the 10% retry reserve held |
+| Preproduction | 40 credits |
+| Packages | 50,000 / 100,000 / 200,000 / 500,000 VND for 500 / 1,100 / 2,400 / 6,500 credits (+0 / 10 / 20 / 30% bonus, never expires) |
+| Daily cap | 7,000 credits a user |
+| Gift credits | Expire after 90 days and are spent first; purchased credits never expire |
+| Welcome gift | 800 credits once per account; campaign budget 590,000 credits (about 40% of the grant) |
+
+### Implemented files
+
+- `migrations/versions/0010_promo_credits.py`:
+  - tables `promo_campaigns` and `promo_grants`;
+  - ledger kinds `promo` and `promo_expire`;
+  - `phimai_ledger_post` replaced, so a charge spends gift credits first;
+  - `phimai_promo_grant`, `phimai_promo_expire_own`, `phimai_schedule_promo_expiry`;
+  - the seeded `welcome` campaign.
+- `billing/catalog.py`: pricing version `2026.12-v2`, packages with bonus, per-second rates.
+- `billing/service.py`: `claim_promo`, `expire_promos`, and gift credits in `Balance`.
+- `persistence/billing.py`: promo functions.
+- `core/errors.py`: `promo_unavailable`.
+- `core/config.py`: daily cap default 7,000.
+- `orchestration/graph.py`: `price_plan`, used by the quote node and by requote.
+- API:
+  - `POST /v1/credits/welcome`;
+  - the balance shows `promo` and `promo_expires_at`;
+  - packages show `bonus_credits`;
+  - new ledger kinds.
+- Worker: `phimai.billing.expire_promos`. The relay queues gift expiry even when payments are
+  disabled.
+- Web mock: the same 4 packages, with "tặng thêm" shown.
+- Contracts regenerated.
+- Tests:
+  - `tests/integration/test_promo_credits.py` (10 tests);
+  - catalog unit tests rewritten;
+  - billing, run and e2e amounts updated for the new packages.
+
+### Commands executed and actual results (2026-12-26, macOS arm64, local database)
+
+| Command | Result |
+|---|---|
+| `make lint`, `make typecheck` | clean (174 files); web lint and typecheck clean |
+| `make test-unit` | **418 passed, 1 skipped**; web **100 passed** |
+| `make test-integration` | **144 passed, 5 skipped** (R2 not configured) |
+| `make test-e2e` (rebuilt images) | **18 passed** (two balance assertions updated for the new fields first) |
+| Semgrep `p/default` | 2 findings on constant SQL in migration 0010, annotated like the rest of the repository; then **0** |
+| bandit, npm audit | clean |
+| pip-audit | **1 finding: Pillow 13.0.0, CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9), no fixed version yet.** Pillow came in with P02 and is not new. The flaw is a crash in `ImageMath` divide/modulo on a crafted 32-bit TIFF. PhimAI never uses `ImageMath` and opens uploads only as JPEG, PNG or WebP (`Image.open(..., formats=[...])`), so it is not reachable. The audit stays red until Pillow releases a fix or the owner accepts a documented ignore |
+| Trivy | not rerun for this change |
+
+### Invariants verified by tests
+
+- **Gifts:**
+  - a gift is granted once per account, also under 8 concurrent claims;
+  - a campaign budget cannot be overspent: 5 concurrent users against room for 2 gives exactly
+    2 grants;
+  - a closed or unknown campaign grants nothing;
+  - the application role cannot read campaigns or change budgets or gifts.
+- **Spending:** a charge spends gift credits first, soonest expiry first.
+- **Expiry:**
+  - expiry removes only unheld gift credits; the held part waits until its hold closes;
+  - purchased credits never expire;
+  - the relay queues one expiry per user, and only the system role can.
+- **Ledger:** the balance equals the ledger sum after every scenario.
+
+### Migration and rollback impact
+
+- 0010 is additive.
+- Its downgrade fails while gift ledger rows exist: the ledger is append-only. Never downgrade a
+  database holding real credits.
+
+### Not verified, remaining risks
+
+- **Costs and grant terms:**
+  - the video cost per second (read it in the ElevenLabs app);
+  - the grant's exact expiry date, its scope (image and video API?), Pro plan and commercial
+    use.
+- **Abuse:** one gift per Descope account. The budget bounds the loss.
+- **Terms of sale:** the 90-day gift expiry must be stated in the terms and in the Studio (P10b).
+
+---
+
+## P07: FilmGraph with Director, Producer and Verifier (ADR 0014)
+
+**Acceptance (handouts §17):**
+
+| Criterion | Status | Evidence |
+|---|---|---|
+| Approval interrupt/resume across process restart | **Met** | Integration: the run reaches `awaiting_approval`, every object is dropped, and a fresh advancer, checkpointer and graph resume the approval from PostgreSQL (`test_preproduction_waits_for_approval_and_resumes_after_a_restart`). End to end: `docker compose restart worker` between `awaiting_approval` and approve, then the run reaches `producing` with waves, and the balance shows exactly the preproduction fee plus the production hold (`test_a_film_run_waits_for_approval_across_a_worker_restart`). A worker killed mid-segment continues from its last checkpoint (`test_a_crashed_segment_continues_from_its_checkpoint`) |
+| Bounded repair | **Met** | A model that always overshoots the duration is repaired at most 2 times, then the run ends `needs_review`: 3 plans, all rejected, the hold released, nothing charged (`test_repair_is_bounded_and_a_failed_plan_is_not_charged`). A model that fixes the plan when given the Verifier's feedback reaches approval on attempt 2 (`test_a_repair_that_works_reaches_approval`) |
+| Version pinning | **Met** | langgraph 1.3.5, langgraph-checkpoint 4.4.1, langgraph-checkpoint-postgres 3.3.0 and langchain-core 1.9.5 pinned in `uv.lock`. The checkpoint tables are in Alembic (0009), and a unit test fails if the library's migration count changes. Plans have a per-project version. Approval binds the quote ID, plan version, total and pricing version; a revised plan makes the old quote 409 `quote_changed` (`test_revise_replans_and_requires_the_new_quote`, `test_approval_binds_the_exact_quote_and_one_pending_decision`) |
+
+### Implemented files
+
+**Backend (`packages/backend/src/phimai/`):**
+
+- `agents/schemas.py`: the brief, plan, Verifier report and production plan (typed, bounded).
+- `agents/ports.py`: `AgentContext`, `PlanningModel`, `AgentOutputError`.
+- `agents/director.py`: retrieves project memory, then drafts or repairs the plan.
+- `agents/verifier.py`: consistency rules plus the model's critique.
+- `agents/producer.py`: dependency waves and the deterministic production plan.
+- `agents/mock.py`: the deterministic Vietnamese planning model (default).
+- `agents/llm.py`: a planning model through the gated language model. JSON is validated, then
+  retried once; tested with a fake provider only.
+- `security/models.py`: `GatedLanguageModel` (gate admission, then the provider).
+- `security/content_policy.py`: `BasicContentPolicy` (a placeholder, not a moderation model).
+- `orchestration/checkpoints.py`: the strict serializer and `open_checkpointer`.
+- `orchestration/graph.py`: FilmGraph (11 nodes, idempotent side effects, `MAX_REPAIRS = 2`).
+- `orchestration/runs.py`: `RunService` (API), `RunAdvancer` (worker), `RunPurger`.
+- `persistence/runs.py`: literal SQL for runs, plans, reports, decisions, events, leases and
+  checkpoint deletion.
+- `persistence/billing.py`, `billing/service.py`: `get_quote`, `BillingService.quote` and
+  `BillingService.hold`.
+- `execution/task_names.py`: `phimai.orchestration.advance_run`.
+
+**Migration, API, worker:**
+
+- `migrations/versions/0009_film_runs.py`:
+  - 5 run tables with RLS own-row policies;
+  - the LangGraph checkpoint tables;
+  - explicit RLS and a service policy for the checkpoint tables and `billing_daily_costs`.
+- API: `routes/runs.py` (start, detail, approve, revise, cancel, requote); `dependencies.py`
+  and `main.py` wire it.
+- Worker: `tasks/orchestration.py`; a project purge deletes its checkpoints first.
+- `packages/contracts`: regenerated.
+- Dependencies: `langgraph` and `langgraph-checkpoint-postgres` added to `phimai-backend`.
+
+**Tests:**
+
+- `tests/unit/test_agents_units.py`: 14 functions, 24 cases.
+- `tests/integration/test_film_runs.py`: 15 tests.
+- `tests/integration/test_database_privileges.py`: a new RLS audit for every table the
+  application role can read.
+- `tests/e2e/test_film_run_api.py`: 1 test, including the worker restart.
+
+### Commands executed and actual results (2026-12-20, macOS arm64, local database)
+
+| Command | Result |
+|---|---|
+| `make lint`, `make typecheck` | clean (172 files) |
+| `make test-unit` | **417 passed, 1 skipped**; web **100 passed** |
+| `make test-integration` | **131 passed, 5 skipped** in 3 runs before the cancel fix below; **134 passed, 5 skipped** on the final code (R2 not configured) |
+| `make test-e2e` (rebuilt images) | **18 passed**: twice before the cancel fix, once on the final code |
+| `make security` (final code) | bandit clean after one fix (an `assert` replaced by an explicit error); pip-audit: no known vulnerabilities, including the new LangGraph packages; npm audit: 0 |
+| Semgrep `p/default` | **0 findings** (498 rules, 257 files) before the fix; 0 findings again on the final code (`--error`) |
+| Trivy (HIGH and CRITICAL), `phimai-api:local` and `phimai-worker:local`, rebuilt from the final code | clean |
+| `make contracts` | regenerated (run routes). `contracts-check` fails only until the new contract files are committed |
+
+**Problems found and fixed during the work:**
+
+- **Unsafe checkpoint deserialization by default.** The library's serializer rebuilds arbitrary
+  stored objects; a planted object was rebuilt in a test. We use the strict serializer.
+- **Supabase auto-RLS.** On the development project, every new table in `public` gets RLS with
+  no policy. That made P06's `billing_daily_costs` invisible to the application role, and would
+  have done the same to the checkpoint tables. Fixed in 0009, and a test now audits every table.
+  The audit was checked to fail on the P06 state.
+- **Worker error handling.** Building the planning model outside the operation runner turned a
+  configuration error into an unhandled task failure. It is now built inside the handler (a
+  permanent failure).
+- **A cancel could be lost.** A cancel accepted while the run was still in preproduction was
+  voided if its operation ran before the graph had started. The queued start then planned and
+  charged anyway. Also, the run's status was read before the lease, so a run cancelled in
+  between could still be started.
+  - Fix: the run is read again under the lease. A cancel before the graph starts ends the run
+    with the hold released, and a start for an ended run does nothing.
+  - Tests: `test_a_cancel_before_the_graph_starts_ends_the_run_without_charge` and
+    `test_a_decision_the_graph_no_longer_waits_for_is_voided`.
+
+### Security and financial invariants verified by tests
+
+- **One graph invocation per run:**
+  - while one operation holds the lease, another is told to retry later;
+  - a writer with a stale fence cannot change the run;
+  - a redelivered decision is a no-op;
+  - a cancel before the graph starts ends the run without charge, and the queued start does
+    nothing;
+  - a cancel the graph can no longer apply (the run ended) is voided.
+- **Money:**
+  - the preproduction fee is held before any planning;
+  - it is charged once, when a verified plan is delivered;
+  - a refused, failed or cancelled run releases it;
+  - the production hold is created in the same transaction as the approval decision;
+  - one active run per project, and credit is checked before the run exists.
+- **Checkpoints:**
+  - they hold IDs, counters and statuses, never plans, ideas or memory text (checked by
+    reading the stored checkpoints);
+  - deserialization is strict;
+  - purging a project deletes them.
+- **Agents:**
+  - user text is sent as data;
+  - every model call passes the gate, and a paid language model call is refused without a
+    reservation;
+  - the content policy refuses before any planning or charge.
+- **Memory:** a verified plan is written as approved by the Verifier, and an owner-approved plan
+  as approved by the owner.
+- **Isolation:**
+  - another user gets not found for viewing, approving, revising, cancelling or requoting a
+    run, at the service level;
+  - the worker refuses an operation in another user's name;
+  - RLS covers all 5 run tables, and the privilege and RLS audits cover the new tables.
+
+### Migration and rollback impact
+
+- 0009 is additive. Its downgrade drops the run and checkpoint tables (local data loss by
+  design) and removes the explicit policy on `billing_daily_costs`.
+- **Supabase development project:** still at 0007. Apply 0008 and 0009 with
+  `make migrate-external CONFIRM=<ref>` before starting the stack in external mode.
+
+### Performance
+
+Not measured. LLM latency and token cost are unknown until a real model is approved.
+
+### Not verified, remaining risks
+
+- **Owner decisions needed:**
+  - a real planning model: provider, terms, cost, and evaluation on real Vietnamese ideas;
+  - a moderation model to replace the placeholder content policy;
+  - whether a plan revision should be charged.
+- **Placeholders and missing pieces:**
+  - the `media` node (P08);
+  - operation prices (P08);
+  - the Studio screens (P10b);
+  - an admin view of voided decisions and checkpoint pruning (P12).
+- **Cancellation:**
+  - cancelling while the graph is planning takes effect at the approval step, after the fee is
+    charged;
+  - cancelling during production is not built yet (P08).
+- **Not covered by a test:** releasing an approval's production hold when its decision is
+  voided. The release code is shared with the tested paths, but no realistic flow reaches it
+  today, because the graph leaves the approval step only through a decision.
 
 ---
 
@@ -144,8 +389,8 @@ locks on one order or account. Load tests are P12.
 - **Placeholders and missing pieces:** operation prices (until P08); SePay (P11).
 - **Not built yet:** an admin review queue for unmatched, mismatched or double payments, and
   for refunds (P12); the "I have transferred" route (P10b); revision quotes (P09).
-- **Not exercised yet:** quotes, holds and reservations have no caller yet. P07 run approval
-  and P08 media calls will use them.
+- **Not exercised yet:** reservations for metered calls have no caller until P08. P07 uses
+  quotes and holds for run approval.
 - **Before real sales (P13):** VAT and invoices, a published refund policy and terms.
 
 ---

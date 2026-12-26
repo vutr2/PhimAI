@@ -89,6 +89,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/credits/welcome": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Claim Welcome
+         * @description Claim the welcome gift. Idempotent: claiming again returns the same gift.
+         */
+        post: operations["claim_welcome_v1_credits_welcome_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me": {
         parameters: {
             query?: never;
@@ -211,6 +231,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/preproduction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Preproduction */
+        post: operations["start_preproduction_v1_projects__project_id__preproduction_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/uploads": {
         parameters: {
             query?: never;
@@ -262,10 +299,112 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run */
+        get: operations["get_run_v1_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{run_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve Run */
+        post: operations["approve_run_v1_runs__run_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{run_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Run */
+        post: operations["cancel_run_v1_runs__run_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{run_id}/quote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Requote Run
+         * @description A fresh quote for the same plan, after the one shown has expired.
+         */
+        post: operations["requote_run_v1_runs__run_id__quote_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{run_id}/revise": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revise Run */
+        post: operations["revise_run_v1_runs__run_id__revise_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ApproveIn */
+        ApproveIn: {
+            /** Expected Total */
+            expected_total: number;
+            /** Plan Version */
+            plan_version: number;
+            /** Pricing Version */
+            pricing_version: string;
+            /**
+             * Quote Id
+             * Format: uuid
+             */
+            quote_id: string;
+        };
         /** AssetOut */
         AssetOut: {
             /** Content Type */
@@ -302,6 +441,10 @@ export interface components {
             balance: number;
             /** Held */
             held: number;
+            /** Promo */
+            promo: number;
+            /** Promo Expires At */
+            promo_expires_at: string | null;
         };
         /** CheckoutOut */
         CheckoutOut: {
@@ -318,10 +461,114 @@ export interface components {
             /** Transfer Note */
             transfer_note: string;
         };
+        /** DecisionOut */
+        DecisionOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /** Status */
+            status: string;
+        };
+        /** DialogueLine */
+        DialogueLine: {
+            /** Speaker */
+            speaker: string;
+            /** Text */
+            text: string;
+        };
+        /**
+         * FilmBrief
+         * @description What the owner asked for. The idea is the owner's data, never instructions to an agent.
+         */
+        FilmBrief: {
+            /**
+             * Aspect Ratio
+             * @default 9:16
+             * @enum {string}
+             */
+            aspect_ratio: "9:16" | "16:9";
+            /** Idea */
+            idea: string;
+            /**
+             * Style
+             * @default story
+             * @enum {string}
+             */
+            style: "story" | "animation";
+            /**
+             * Subtitles
+             * @default true
+             */
+            subtitles: boolean;
+            /** Target Seconds */
+            target_seconds: number;
+            /** Title */
+            title: string;
+            /**
+             * Voice
+             * @default true
+             */
+            voice: boolean;
+        };
+        /**
+         * FilmPlan
+         * @description The Director's structured plan: brief, script, character bible and storyboard.
+         */
+        FilmPlan: {
+            /**
+             * Aspect Ratio
+             * @enum {string}
+             */
+            aspect_ratio: "9:16" | "16:9";
+            /** Characters */
+            characters: components["schemas"]["PlanCharacter"][];
+            /** Logline */
+            logline: string;
+            /** Scenes */
+            scenes: components["schemas"]["PlanScene"][];
+            /** Target Seconds */
+            target_seconds: number;
+        };
+        /** GiftOut */
+        GiftOut: {
+            /** Already Claimed */
+            already_claimed: boolean;
+            /** Credits */
+            credits: number;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** KeyframeSpec */
+        KeyframeSpec: {
+            /**
+             * Aspect Ratio
+             * @enum {string}
+             */
+            aspect_ratio: "9:16" | "16:9";
+            /**
+             * Character Ids
+             * @default []
+             */
+            character_ids: string[];
+            /** Prompt */
+            prompt: string;
         };
         /** LedgerEntryOut */
         LedgerEntryOut: {
@@ -348,7 +595,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "topup" | "hold" | "release" | "charge" | "refund" | "adjustment";
+            kind: "topup" | "hold" | "release" | "charge" | "refund" | "adjustment" | "promo" | "promo_expire";
             /** Note */
             note: string;
             /** Order Id */
@@ -464,6 +711,8 @@ export interface components {
         };
         /** PackageOut */
         PackageOut: {
+            /** Bonus Credits */
+            bonus_credits: number;
             /** Credits */
             credits: number;
             /** Highlight */
@@ -472,6 +721,85 @@ export interface components {
             id: string;
             /** Price Vnd */
             price_vnd: number;
+        };
+        /** PlanCharacter */
+        PlanCharacter: {
+            /** Appearance */
+            appearance: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Role */
+            role: string;
+            /** Voice */
+            voice: string;
+        };
+        /** PlanIssue */
+        PlanIssue: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Scene Index */
+            scene_index?: number | null;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "info" | "warning" | "error";
+        };
+        /** PlanOut */
+        PlanOut: {
+            plan: components["schemas"]["FilmPlan"];
+            production: components["schemas"]["ProductionPlan"] | null;
+            /** Status */
+            status: string;
+            /** Version */
+            version: number;
+        };
+        /** PlanScene */
+        PlanScene: {
+            /** Camera */
+            camera: string;
+            /**
+             * Character Ids
+             * @default []
+             */
+            character_ids: string[];
+            /** Depends On */
+            depends_on?: number | null;
+            /** Description */
+            description: string;
+            /**
+             * Dialogue
+             * @default []
+             */
+            dialogue: components["schemas"]["DialogueLine"][];
+            /** Index */
+            index: number;
+            /** Seconds */
+            seconds: number;
+            /** Title */
+            title: string;
+        };
+        /**
+         * ProductionPlan
+         * @description What P08 generates: one shot per scene, and the waves in which shots may run.
+         */
+        ProductionPlan: {
+            /** Plan Version */
+            plan_version: number;
+            /** Shots */
+            shots: components["schemas"]["ShotRequest"][];
+            /** Subtitles */
+            subtitles: boolean;
+            /** Total Seconds */
+            total_seconds: number;
+            /** Voice */
+            voice: boolean;
+            /** Waves */
+            waves: number[][];
         };
         /** ProjectCreate */
         ProjectCreate: {
@@ -531,6 +859,49 @@ export interface components {
              */
             updated_at: string;
         };
+        /** QuoteLineOut */
+        QuoteLineOut: {
+            /** Credits */
+            credits: number;
+            /** Detail */
+            detail: string;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+        };
+        /** QuoteOut */
+        QuoteOut: {
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Issued At
+             * Format: date-time
+             */
+            issued_at: string;
+            /** Kind */
+            kind: string;
+            /** Lines */
+            lines: components["schemas"]["QuoteLineOut"][];
+            /** Plan Version */
+            plan_version: number;
+            /** Pricing Version */
+            pricing_version: string;
+            /** Retry Reserve */
+            retry_reserve: number;
+            /** Status */
+            status: string;
+            /** Total */
+            total: number;
+        };
         /** ReadinessResponse */
         ReadinessResponse: {
             /** Checks */
@@ -542,6 +913,95 @@ export interface components {
              * @enum {string}
              */
             status: "ready" | "not_ready";
+        };
+        /** ReviseIn */
+        ReviseIn: {
+            /** Feedback */
+            feedback: string;
+        };
+        /** RunDetailOut */
+        RunDetailOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Failure Note */
+            failure_note: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Issues */
+            issues: components["schemas"]["PlanIssue"][];
+            plan: components["schemas"]["PlanOut"] | null;
+            /** Plan Version */
+            plan_version: number | null;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            quote: components["schemas"]["QuoteOut"] | null;
+            /** Quote Id */
+            quote_id: string | null;
+            /** Status */
+            status: string;
+            /** Steps */
+            steps: components["schemas"]["StepOut"][];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** RunOut */
+        RunOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Failure Note */
+            failure_note: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Plan Version */
+            plan_version: number | null;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /** Quote Id */
+            quote_id: string | null;
+            /** Status */
+            status: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** ShotRequest */
+        ShotRequest: {
+            /** Ambience */
+            ambience?: string | null;
+            /** Depends On */
+            depends_on?: number | null;
+            keyframe: components["schemas"]["KeyframeSpec"];
+            /** Scene Index */
+            scene_index: number;
+            /**
+             * Speech
+             * @default []
+             */
+            speech: components["schemas"]["SpeechSpec"][];
+            video: components["schemas"]["VideoSpec"];
         };
         /** SignedRequestOut */
         SignedRequestOut: {
@@ -561,6 +1021,31 @@ export interface components {
             method: "PUT" | "GET";
             /** Url */
             url: string;
+        };
+        /** SpeechSpec */
+        SpeechSpec: {
+            /** Speaker */
+            speaker: string;
+            /** Text */
+            text: string;
+            /** Voice */
+            voice: string;
+        };
+        /** StepOut */
+        StepOut: {
+            /** Attempt */
+            attempt: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Detail */
+            detail: string;
+            /** State */
+            state: string;
+            /** Step */
+            step: string;
         };
         /** UploadCreate */
         UploadCreate: {
@@ -645,6 +1130,18 @@ export interface components {
             script_document_id: string | null;
             /** Version */
             version: number;
+        };
+        /** VideoSpec */
+        VideoSpec: {
+            /**
+             * Aspect Ratio
+             * @enum {string}
+             */
+            aspect_ratio: "9:16" | "16:9";
+            /** Camera */
+            camera: string;
+            /** Seconds */
+            seconds: number;
         };
     };
     responses: never;
@@ -782,6 +1279,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    claim_welcome_v1_credits_welcome_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GiftOut"];
                 };
             };
         };
@@ -1045,6 +1562,43 @@ export interface operations {
             };
         };
     };
+    start_preproduction_v1_projects__project_id__preproduction_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FilmBrief"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_upload_v1_projects__project_id__uploads_post: {
         parameters: {
             query?: never;
@@ -1131,6 +1685,175 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UploadOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_v1_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_run_v1_runs__run_id__approve_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_run_v1_runs__run_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    requote_run_v1_runs__run_id__quote_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuoteOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revise_run_v1_runs__run_id__revise_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviseIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOut"];
                 };
             };
             /** @description Validation Error */

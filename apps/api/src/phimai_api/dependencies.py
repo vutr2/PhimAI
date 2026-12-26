@@ -18,6 +18,7 @@ from phimai.execution.broker import BrokerCheck, create_broker_probe_client
 from phimai.execution.jobs import AdmissionLimits, JobQueue
 from phimai.identity.factory import build_identity_service
 from phimai.identity.service import IdentityService
+from phimai.orchestration.runs import RunService
 from phimai.persistence.database import create_async_db_engine
 from phimai.persistence.health import DatabaseCheck
 from phimai.persistence.users import PostgresUserDirectory
@@ -35,6 +36,7 @@ class AppContainer:
     identity: IdentityService | None = None
     projects: ProjectService | None = None
     billing: BillingService | None = None
+    runs: RunService | None = None
     _engine: AsyncEngine | None = field(default=None, repr=False)
     _redis_clients: tuple[Redis, ...] = field(default=(), repr=False)
 
@@ -64,13 +66,15 @@ def build_container(settings: Settings) -> AppContainer:
             retry_after_seconds=settings.queue_retry_after_seconds,
         )
     )
+    billing = build_billing_service(settings, engine)
     return AppContainer(
         settings=settings,
         readiness_checks=(DatabaseCheck(engine), CacheCheck(cache), BrokerCheck(broker)),
         providers=providers,
         identity=identity,
         projects=ProjectService(engine, store, jobs),
-        billing=build_billing_service(settings, engine),
+        billing=billing,
+        runs=RunService(engine, billing, jobs),
         _engine=engine,
         _redis_clients=(cache, broker),
     )

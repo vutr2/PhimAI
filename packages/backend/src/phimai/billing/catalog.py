@@ -1,18 +1,22 @@
-"""Server price catalog (P06, ADR 0013). The only source of prices: clients never send amounts.
+"""Server price catalog (ADR 0013, ADR 0015). The only source of prices: clients never send amounts.
 
-Owner decisions (2026-12-20):
+Owner decisions (2026-12-20, 2026-12-25):
 
-- Top-up packages of 50,000, 100,000 and 200,000 VND, at 1 credit = 100 VND, with no bonus.
-- Credits never expire.
+- 1 credit = 100 VND. Packages of 50,000, 100,000, 200,000 and 500,000 VND. The larger ones add
+  bonus credits (10%, 20%, 30%). Bonus credits are part of the purchase: they never expire.
+- Purchased credits never expire. Credits given away (the welcome gift) expire after 90 days
+  and are spent first (``promo_campaigns``, migration 0010).
 - Only delivered results are charged. A system or provider failure releases the hold; an
   uncertain outcome keeps the hold for reconciliation.
 - No cash refunds except where the law requires them.
-- At most 2,000 credits a day per user (``Settings.user_daily_credit_cap``).
+- At most 7,000 credits a day per user (``Settings.user_daily_credit_cap``).
 
-Operation rates are **placeholders** until P08 measures real provider costs. They mirror the
-web mock (``apps/web/lib/studio/pricing.ts``), so screens and the server agree. A price change
-is a new ``PRICING_VERSION``, never an edit of a published one: orders and quotes record the
-version they were priced with.
+Production is priced **per second of finished film** (ADR 0015): at most 50 credits a second,
+plus the 10% retry reserve, which is held and released when unused. The rates come from an
+estimated cost of about 31 credits a second (ElevenLabs Veo 3.1 Fast video dominates), which is
+**not yet measured**: replace it with the cost shown in the ElevenLabs app before real sales.
+A price change is a new ``PRICING_VERSION``, never an edit of a published one: orders and
+quotes record the version they were priced with.
 """
 
 from __future__ import annotations
@@ -22,7 +26,7 @@ from typing import Literal
 
 from phimai.core.errors import NotFoundError
 
-PRICING_VERSION = "2026.12-v1"
+PRICING_VERSION = "2026.12-v2"
 VND_PER_CREDIT = 100
 CURRENCY = "VND"
 RETRY_RESERVE_PERCENT = 10  # share of a production subtotal held back for bounded retries
@@ -32,39 +36,42 @@ RETRY_RESERVE_PERCENT = 10  # share of a production subtotal held back for bound
 class CreditPackage:
     id: str
     price_vnd: int
-    credits: int
+    credits: int  # credited on payment, bonus included
+    bonus_credits: int
     highlight: bool
 
 
 PACKAGES: tuple[CreditPackage, ...] = (
-    CreditPackage("goi-50k", 50_000, 500, highlight=False),
-    CreditPackage("goi-100k", 100_000, 1_000, highlight=True),
-    CreditPackage("goi-200k", 200_000, 2_000, highlight=False),
+    CreditPackage("goi-50k", 50_000, 500, 0, highlight=False),
+    CreditPackage("goi-100k", 100_000, 1_100, 100, highlight=False),
+    CreditPackage("goi-200k", 200_000, 2_400, 400, highlight=True),
+    CreditPackage("goi-500k", 500_000, 6_500, 1_500, highlight=False),
 )
 
 
 @dataclass(frozen=True, slots=True)
 class OperationRates:
-    """Credits per unit. PLACEHOLDER values until P08 (real provider costs not yet measured)."""
+    """Credits per second of finished film (production) and the flat preproduction fee."""
 
     preproduction_flat: int
-    image_per_scene: int
-    video_per_scene: int
-    voice_per_character: int
-    sound_flat: int
-    render_flat: int
+    video_per_second: int
+    image_per_second: int
+    voice_per_second: int
+    sound_per_second: int
+    render_per_second: int
 
 
 RATES: dict[str, OperationRates] = {
     PRICING_VERSION: OperationRates(
         preproduction_flat=40,
-        image_per_scene=40,
-        video_per_scene=60,
-        voice_per_character=60,
-        sound_flat=60,
-        render_flat=80,
+        video_per_second=38,
+        image_per_second=4,
+        voice_per_second=3,
+        sound_per_second=2,
+        render_per_second=3,
     )
 }
+MAX_FILM_SECONDS = 600
 
 QuoteKind = Literal["preproduction", "production"]
 
@@ -108,23 +115,25 @@ def price_preproduction(version: str = PRICING_VERSION) -> PricedQuote:
 
 
 def price_production(
-    *, scenes: int, characters: int, version: str = PRICING_VERSION
+    *, seconds: int, scenes: int, voice: bool, version: str = PRICING_VERSION
 ) -> PricedQuote:
-    if not 1 <= scenes <= 60 or not 0 <= characters <= 20:
-        raise ValueError("scenes must be 1..60 and characters 0..20")
+    """Per second of finished film; the voice line only when the film is voiced."""
+    if not 1 <= seconds <= MAX_FILM_SECONDS or not 1 <= scenes <= 60:
+        raise ValueError(f"seconds must be 1..{MAX_FILM_SECONDS} and scenes 1..60")
     rates = _rates(version)
-    lines = (
-        QuoteLine("image", "Hình ảnh", f"{scenes} cảnh", scenes * rates.image_per_scene),
-        QuoteLine("video", "Video", f"{scenes} cảnh", scenes * rates.video_per_scene),
-        QuoteLine(
-            "voice", "Lồng tiếng", f"{characters} giọng", characters * rates.voice_per_character
-        ),
-        QuoteLine("sound", "Âm thanh & nhạc nền", "", rates.sound_flat),
-        QuoteLine("render", "Dựng phim & phụ đề", "", rates.render_flat),
-    )
+    lines = [
+        QuoteLine("video", "Video", f"{seconds} giây", seconds * rates.video_per_second),
+        QuoteLine("image", "Hình ảnh", f"{scenes} cảnh", seconds * rates.image_per_second),
+    ]
+    if voice:
+        lines.append(QuoteLine("voice", "Lồng tiếng", "", seconds * rates.voice_per_second))
+    lines += [
+        QuoteLine("sound", "Âm thanh & nhạc nền", "", seconds * rates.sound_per_second),
+        QuoteLine("render", "Dựng phim & phụ đề", "", seconds * rates.render_per_second),
+    ]
     subtotal = sum(line.credits for line in lines)
     reserve = retry_reserve_for(subtotal)
-    return PricedQuote("production", version, lines, reserve, subtotal + reserve)
+    return PricedQuote("production", version, tuple(lines), reserve, subtotal + reserve)
 
 
 def _rates(version: str) -> OperationRates:

@@ -14,3 +14,9 @@ MEMORY_INDEX_CONTEXT = "phimai.memory.index_context"
 # relay schedule (SQL) -> billing: check one open payment order with its provider
 # (subject = payment order ID). Queued by phimai_schedule_payment_reconciliation (migration 0008).
 BILLING_RECONCILE_ORDER = "phimai.billing.reconcile_order"
+# relay schedule (SQL) -> billing: expire one user's unspent gift credits (subject = user ID).
+# Queued by phimai_schedule_promo_expiry (migration 0010).
+BILLING_EXPIRE_PROMOS = "phimai.billing.expire_promos"
+# orchestration -> orchestration: advance one film run's graph (subject = run ID to start or
+# recover it, or a decision ID to resume it with the owner's answer).
+ORCHESTRATION_ADVANCE_RUN = "phimai.orchestration.advance_run"

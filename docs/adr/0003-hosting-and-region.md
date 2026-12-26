@@ -177,6 +177,20 @@ it.
   - Rotate the development database password: it was shared outside the password manager.
   - Network restrictions wait for a fixed server IP (P12).
 
+## Supabase RLS auto-enable (2026-12-20)
+
+- Supabase's `rls_auto_enable()` event trigger enables RLS on every table created in `public`.
+  Its definition was read on the development project.
+- A table that our design leaves to service code would therefore have no visible rows for the
+  application role. That covers P06's `billing_daily_costs` and the LangGraph checkpoint
+  tables.
+- **Fix:** migration 0009 states RLS with an explicit policy for `phimai_app` on those tables.
+  `test_every_table_the_application_role_reads_has_rls_and_a_policy` checks the rule
+  everywhere.
+- The development project is still at migration 0007. Run
+  `make migrate-external CONFIRM=<ref>` to apply 0008 and 0009 before using billing or runs
+  there.
+
 ## Unverified assumptions (release blockers per handouts §1, §18)
 
 - Cloud credit amounts and eligibility; Supabase plan, price and pgvector version.
